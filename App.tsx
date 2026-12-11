@@ -1,12 +1,10 @@
 import { StatusBar } from 'expo-status-bar';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -22,12 +20,11 @@ import { createDemoData } from './src/data/demoData';
 import { useAppData } from './src/context/AppDataContext';
 import {
   answerFinanceQuestion,
-  createSampleReceipt,
   createSmsTransaction,
   formatInr,
   makeTransaction,
   parseSmsMessages,
-  scanReceiptImage,
+  parseReceiptText,
 } from './src/services/geminiService';
 import { EMPTY_APP_DATA } from './src/services/storage';
 import {
@@ -81,6 +78,14 @@ const QUICK_PROMPTS = [
   'Give me a month-end summary',
   'How can I cut 20% next month?',
 ];
+
+const SAMPLE_RECEIPT_OCR = `The Corner Cafe
+Date: 10-Dec-2026
+Cappuccino ₹240.00
+Avocado toast ₹390.00
+Chocolate brownie ₹180.00
+Reusable coffee cup ₹450.00
+Grand Total ₹1,260.00`;
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: keyof typeof MaterialCommunityIcons.glyphMap; href: TabHref }> = [
   { key: 'dashboard', label: 'Overview', icon: 'view-dashboard-outline', href: '/(tabs)/dashboard' },
@@ -243,8 +248,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }
 
   const [billStatus, setBillStatus] = useState('');
-  const [billBusy, setBillBusy] = useState(false);
-  const [billImage, setBillImage] = useState<string | null>(null);
+  const [receiptOcrText, setReceiptOcrText] = useState('');
   const [manualTitle, setManualTitle] = useState('');
   const [manualAmount, setManualAmount] = useState('');
   const [manualDate, setManualDate] = useState(todayString());
@@ -253,41 +257,23 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [manualWasteful, setManualWasteful] = useState(false);
   const [manualError, setManualError] = useState('');
 
-  async function chooseReceiptImage(useCamera: boolean): Promise<void> {
-    setBillBusy(true);
+  function parseReceiptInput(text = receiptOcrText): void {
     setBillStatus('');
     try {
-      if (useCamera) {
-        const permission = await ImagePicker.requestCameraPermissionsAsync();
-        if (!permission.granted) {
-          setBillStatus('Camera permission is needed to take a receipt photo. You can upload one from your gallery instead.');
-          return;
-        }
+      if (!text.trim()) {
+        setBillStatus('Paste receipt OCR text to extract the merchant, date, total, and line items.');
+        return;
       }
-      const result = useCamera
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], base64: true, quality: 0.75 })
-        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], base64: true, quality: 0.75 });
-      if (result.canceled || !result.assets[0]) return;
-
-      const asset = result.assets[0];
-      setBillImage(asset.uri);
-      const parsed = await scanReceiptImage(asset.base64 ?? '', asset.mimeType ?? 'image/jpeg');
-      addReceipt(
-        parsed.receipt,
-        parsed.usedFallback
-          ? 'Offline demo preview used: the photo could not be analyzed without Gemini, so a sample receipt was loaded.'
-          : '',
-      );
-    } catch {
-      setBillStatus('The receipt image could not be opened. Try another image or use the sample receipt preview.');
-    } finally {
-      setBillBusy(false);
+      const receipt = parseReceiptText(text);
+      addReceipt(receipt, 'Receipt text parsed on-device. Review the extracted items before relying on them.');
+    } catch (error) {
+      setBillStatus(`Could not parse receipt text: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
   function useSampleReceipt(): void {
-    setBillImage(null);
-    addReceipt(createSampleReceipt(), 'Sample receipt loaded with food and non-food items separated for review.');
+    setReceiptOcrText(SAMPLE_RECEIPT_OCR);
+    parseReceiptInput(SAMPLE_RECEIPT_OCR);
   }
 
   function saveManualEntry(): void {
@@ -553,7 +539,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
           <View style={styles.infoIcon}><MaterialCommunityIcons name="auto-fix" size={20} color={COLORS.green} /></View>
           <View style={styles.infoCopy}>
             <Text style={styles.infoTitle}>Smart parsing, even offline</Text>
-            <Text style={styles.infoBody}>Amounts, payees, dates, debit or credit type, categories and spending flags are detected locally when the AI service is unavailable.</Text>
+            <Text style={styles.infoBody}>Amounts, payees, dates, debit or credit type, categories and spending flags are processed entirely on this device.</Text>
           </View>
         </View>
 
@@ -603,37 +589,30 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   function renderBills(): React.JSX.Element {
     return (
       <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.widePageContent]} keyboardShouldPersistTaps="handled">
-        {renderPageTitle('Bills & manual entry', 'Scan a receipt or add an expense in a few taps.')}
+        {renderPageTitle('Bills & manual entry', 'Parse receipt OCR text locally or add an expense in a few taps.')}
         <View style={[styles.billGrid, wide && styles.billGridWide]}>
           <View style={[styles.card, styles.scanCard, wide && styles.billColumn]}>
             <View style={styles.cardAccentIcon}><MaterialCommunityIcons name="scan-helper" size={22} color={COLORS.green} /></View>
-            <SectionHeading title="Scan a receipt" subtitle="Extract each line item and see food vs. non-food totals." />
-            {billImage ? (
-              <Image
-                source={{ uri: billImage }}
-                style={{ width: '100%', height: 145, borderRadius: 12, marginBottom: 12, backgroundColor: COLORS.background }}
-                resizeMode="cover"
-              />
-            ) : null}
-            <View style={styles.scanButtons}>
-              {Platform.OS !== 'web' ? (
-                <Pressable disabled={billBusy} onPress={() => { void chooseReceiptImage(true); }} style={styles.outlineButton}>
-                  <MaterialCommunityIcons name="camera-outline" size={17} color={COLORS.green} />
-                  <Text style={styles.outlineButtonText}>Take photo</Text>
-                </Pressable>
-              ) : null}
-              <Pressable disabled={billBusy} onPress={() => { void chooseReceiptImage(false); }} style={[styles.outlineButton, Platform.OS === 'web' && styles.buttonFull]}>
-                <MaterialCommunityIcons name="image-outline" size={17} color={COLORS.green} />
-                <Text style={styles.outlineButtonText}>Upload image</Text>
-              </Pressable>
-            </View>
-            <Pressable disabled={billBusy} onPress={useSampleReceipt} style={styles.sampleReceiptButton}>
+            <SectionHeading title="Parse receipt OCR text" subtitle="Extract merchant, date, totals, and item categories entirely on-device." />
+            <TextInput
+              value={receiptOcrText}
+              onChangeText={setReceiptOcrText}
+              placeholder={'Paste OCR text from a receipt…\nExample: Coffee ₹180.00'}
+              placeholderTextColor="#9AA7A2"
+              multiline
+              textAlignVertical="top"
+              style={[styles.input, styles.smsInput]}
+            />
+            <Pressable onPress={() => parseReceiptInput()} style={styles.primaryButton}>
+              <MaterialCommunityIcons name="text-box-check-outline" size={18} color={COLORS.green} />
+              <Text style={styles.primaryButtonText}>Parse Receipt Text</Text>
+            </Pressable>
+            <Pressable onPress={useSampleReceipt} style={styles.sampleReceiptButton}>
               <MaterialCommunityIcons name="receipt-text-outline" size={17} color={COLORS.green} />
               <Text style={styles.sampleReceiptText}>Try Sample Receipt OCR</Text>
             </Pressable>
-            {billBusy ? <ActivityIndicator color={COLORS.green} style={styles.loadingSpace} /> : null}
-            {billStatus ? <InlineMessage message={billStatus} tone={billStatus.startsWith('Offline') ? 'warning' : 'success'} /> : null}
-            <Text style={styles.smallPrint}>Images are analyzed for this request. A sample receipt is shown if Gemini is unavailable.</Text>
+            {billStatus ? <InlineMessage message={billStatus} tone={billStatus.startsWith('Could not') || billStatus.startsWith('Paste') ? 'error' : 'success'} /> : null}
+            <Text style={styles.smallPrint}>No image or receipt text is sent to a server. Verify pasted OCR output and totals before saving.</Text>
           </View>
 
           <View style={[styles.card, styles.manualCard, wide && styles.billColumn]}>
@@ -1036,14 +1015,9 @@ const styles = StyleSheet.create({
   scanCard: { paddingBottom: 18 },
   manualCard: { paddingBottom: 18 },
   cardAccentIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  scanButtons: { flexDirection: 'row', gap: 9, marginTop: 2 },
-  outlineButton: { flex: 1, minHeight: 42, borderWidth: 1, borderColor: '#C9D8CF', borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
-  buttonFull: { width: '100%' },
-  outlineButtonText: { color: COLORS.green, fontSize: 11, fontWeight: '700' },
   sampleReceiptButton: { minHeight: 42, backgroundColor: '#F2F6EC', borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, marginTop: 9 },
   sampleReceiptText: { color: COLORS.green, fontSize: 11, fontWeight: '800' },
   smallPrint: { color: COLORS.muted, fontSize: 9, lineHeight: 14, textAlign: 'center', marginTop: 9 },
-  loadingSpace: { marginTop: 10 },
   formRow: { flexDirection: 'row', gap: 9 },
   formHalf: { flex: 1 },
   manualCategories: { gap: 7, paddingBottom: 10 },
