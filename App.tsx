@@ -1,0 +1,1114 @@
+import { StatusBar } from 'expo-status-bar';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+  type ScrollViewInstance,
+} from 'react-native';
+import { createDemoData } from './src/data/demoData';
+import { useAppData } from './src/context/AppDataContext';
+import {
+  answerFinanceQuestion,
+  createSampleReceipt,
+  createSmsTransaction,
+  formatInr,
+  makeTransaction,
+  parseSmsMessages,
+  scanReceiptImage,
+} from './src/services/geminiService';
+import { EMPTY_APP_DATA } from './src/services/storage';
+import {
+  AppData,
+  CATEGORIES,
+  Category,
+  ChatMessage,
+  ReceiptBill,
+  Transaction,
+} from './src/types';
+
+type TabKey = 'dashboard' | 'sms' | 'bills' | 'coach';
+type TabHref = '/(tabs)/dashboard' | '/(tabs)/sms' | '/(tabs)/bills' | '/(tabs)/coach';
+type DashboardFilter = 'All' | 'Wasteful' | Category;
+
+const COLORS = {
+  background: '#F3F6F8',
+  surface: '#FFFFFF',
+  ink: '#182321',
+  muted: '#71807B',
+  line: '#E4EBE8',
+  green: '#173A32',
+  greenSoft: '#E8F2ED',
+  lime: '#C4EE63',
+  amber: '#F8E8C8',
+  amberInk: '#895B10',
+  redSoft: '#FCE9E5',
+  redInk: '#A54231',
+  blueSoft: '#E8F0FB',
+  blueInk: '#345A91',
+};
+
+const SAMPLE_SMS = [
+  {
+    label: 'HDFC · Food delivery',
+    text: 'HDFC Bank: Rs.684.00 debited from A/c XX1042 on 09-Dec-2026 to SWIGGY. Avl bal Rs.24,520.',
+  },
+  {
+    label: 'SBI · Groceries',
+    text: 'SBI: Your A/c XX7312 debited by INR 2,460.00 on 08-12-2026 at DMART. UPI Ref 612345678901.',
+  },
+  {
+    label: 'ICICI · Credit',
+    text: 'ICICI Bank: INR 45,000.00 credited to account XX2381 on 10/12/2026 towards SALARY.',
+  },
+];
+
+const QUICK_PROMPTS = [
+  'How much did I spend on food?',
+  'Where am I wasting money?',
+  'Give me a month-end summary',
+  'How can I cut 20% next month?',
+];
+
+const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: keyof typeof MaterialCommunityIcons.glyphMap; href: TabHref }> = [
+  { key: 'dashboard', label: 'Overview', icon: 'view-dashboard-outline', href: '/(tabs)/dashboard' },
+  { key: 'sms', label: 'SMS Tracker', icon: 'message-text-outline', href: '/(tabs)/sms' },
+  { key: 'bills', label: 'Bills & Entry', icon: 'receipt-text-outline', href: '/(tabs)/bills' },
+  { key: 'coach', label: 'AI Coach', icon: 'star-outline', href: '/(tabs)/coach' },
+];
+
+function todayString(): string {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function displayDate(value: string): string {
+  const date = new Date(`${value.slice(0, 10)}T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function newMessage(role: ChatMessage['role'], text: string): ChatMessage {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    role,
+    text,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export default function App({ activeTab }: { activeTab: TabKey }) {
+  const {
+    data,
+    hydrated,
+    storageMessage,
+    updateData: applyData,
+    smsSyncing,
+    smsMessage,
+    smsMessageTone,
+    syncInboxSms,
+  } = useAppData();
+  const router = useRouter();
+  const [dashboardFilter, setDashboardFilter] = useState<DashboardFilter>('All');
+  const { width } = useWindowDimensions();
+  const wide = width >= 760;
+  const chatScrollRef = useRef<ScrollViewInstance | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (activeTab === 'sms') void syncInboxSms();
+    }, [activeTab, syncInboxSms]),
+  );
+
+  useEffect(() => {
+    if (activeTab === 'coach') {
+      const timer = setTimeout(() => chatScrollRef.current?.scrollToEnd({ animated: true }), 80);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [activeTab, data.chatHistory]);
+
+  const totals = useMemo(() => {
+    const currentMonth = todayString().slice(0, 7);
+    const debits = data.transactions.filter((item) => item.type === 'Debit' && item.date.slice(0, 7) === currentMonth);
+    const total = debits.reduce((sum, item) => sum + item.amount, 0);
+    const wasteful = debits.filter((item) => item.isWasteful).reduce((sum, item) => sum + item.amount, 0);
+    const essential = Math.max(0, total - wasteful);
+    const byCategory = CATEGORIES.map((category) => ({
+      category,
+      amount: debits
+        .filter((item) => item.category === category)
+        .reduce((sum, item) => sum + item.amount, 0),
+    }));
+    const topCategory = [...byCategory].sort((a, b) => b.amount - a.amount)[0];
+    return { total, wasteful, essential, byCategory, topCategory, count: debits.length };
+  }, [data.transactions]);
+
+  const visibleTransactions = useMemo(() => {
+    return [...data.transactions]
+      .filter((item) => {
+        if (dashboardFilter === 'All') return true;
+        if (dashboardFilter === 'Wasteful') return item.isWasteful;
+        return item.category === dashboardFilter;
+      })
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [data.transactions, dashboardFilter]);
+
+  function updateData(updater: (current: AppData) => AppData): void {
+    applyData(updater);
+  }
+
+  function loadDemo(): void {
+    const demo = createDemoData();
+    updateData((current) => ({ ...current, transactions: demo.transactions, receipts: demo.receipts }));
+    setDashboardFilter('All');
+  }
+
+  function clearAll(): void {
+    updateData(() => ({ ...EMPTY_APP_DATA }));
+    setDashboardFilter('All');
+  }
+
+  function addTransaction(transaction: Transaction): void {
+    updateData((current) => ({ ...current, transactions: [transaction, ...current.transactions] }));
+  }
+
+  function addReceipt(receipt: ReceiptBill, fallbackNotice = ''): void {
+    const wastefulItems = receipt.items.filter((item) => item.isWasteful);
+    const category: Category = /market|grocery|mart|basket/i.test(receipt.merchant)
+      ? 'Groceries'
+      : 'Food & Dining';
+    const transaction = makeTransaction({
+      merchant: receipt.merchant,
+      amount: receipt.total,
+      date: receipt.date,
+      category,
+      source: 'Bill Scan',
+      isWasteful: wastefulItems.length > 0,
+      wastefulReason: wastefulItems.length
+        ? `${wastefulItems.length} receipt item${wastefulItems.length > 1 ? 's are' : ' is'} flagged for review.`
+        : '',
+      notes: `${receipt.items.length} receipt line items`,
+    });
+    updateData((current) => ({
+      ...current,
+      receipts: [receipt, ...current.receipts],
+      transactions: [transaction, ...current.transactions],
+    }));
+    setBillStatus(fallbackNotice || `${receipt.merchant} added — ${receipt.items.length} line items categorized.`);
+  }
+
+  const [smsText, setSmsText] = useState('');
+  const [smsBusy, setSmsBusy] = useState(false);
+  const [smsStatus, setSmsStatus] = useState('');
+  const [smsError, setSmsError] = useState('');
+
+  async function handleSmsParse(): Promise<void> {
+    const messages = smsText.split(/\n+/).map((text) => text.trim()).filter(Boolean);
+    if (!messages.length) {
+      setSmsError('Paste at least one bank transaction message to get started.');
+      return;
+    }
+    setSmsBusy(true);
+    setSmsError('');
+    setSmsStatus('');
+    try {
+      const parsed = await parseSmsMessages(messages);
+      const transactions = parsed
+        .filter((item) => item.amount > 0)
+        .map(createSmsTransaction);
+      if (!transactions.length) {
+        setSmsError('No transaction amount was found. Try a message containing an amount such as Rs. 500.00.');
+        return;
+      }
+      updateData((current) => ({ ...current, transactions: [...transactions, ...current.transactions] }));
+      setSmsStatus(`${transactions.length} transaction${transactions.length === 1 ? '' : 's'} tracked and saved on this device.`);
+      setSmsText('');
+    } finally {
+      setSmsBusy(false);
+    }
+  }
+
+  const [billStatus, setBillStatus] = useState('');
+  const [billBusy, setBillBusy] = useState(false);
+  const [billImage, setBillImage] = useState<string | null>(null);
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualAmount, setManualAmount] = useState('');
+  const [manualDate, setManualDate] = useState(todayString());
+  const [manualCategory, setManualCategory] = useState<Category>('Food & Dining');
+  const [manualNotes, setManualNotes] = useState('');
+  const [manualWasteful, setManualWasteful] = useState(false);
+  const [manualError, setManualError] = useState('');
+
+  async function chooseReceiptImage(useCamera: boolean): Promise<void> {
+    setBillBusy(true);
+    setBillStatus('');
+    try {
+      if (useCamera) {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          setBillStatus('Camera permission is needed to take a receipt photo. You can upload one from your gallery instead.');
+          return;
+        }
+      }
+      const result = useCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], base64: true, quality: 0.75 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], base64: true, quality: 0.75 });
+      if (result.canceled || !result.assets[0]) return;
+
+      const asset = result.assets[0];
+      setBillImage(asset.uri);
+      const parsed = await scanReceiptImage(asset.base64 ?? '', asset.mimeType ?? 'image/jpeg');
+      addReceipt(
+        parsed.receipt,
+        parsed.usedFallback
+          ? 'Offline demo preview used: the photo could not be analyzed without Gemini, so a sample receipt was loaded.'
+          : '',
+      );
+    } catch {
+      setBillStatus('The receipt image could not be opened. Try another image or use the sample receipt preview.');
+    } finally {
+      setBillBusy(false);
+    }
+  }
+
+  function useSampleReceipt(): void {
+    setBillImage(null);
+    addReceipt(createSampleReceipt(), 'Sample receipt loaded with food and non-food items separated for review.');
+  }
+
+  function saveManualEntry(): void {
+    const amount = Number(manualAmount.replace(/,/g, ''));
+    if (!manualTitle.trim()) {
+      setManualError('Enter a merchant or bill title.');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setManualError('Enter an amount greater than ₹0.');
+      return;
+    }
+    const [year, month, day] = manualDate.split('-').map(Number);
+    const parsedDate = new Date(year, month - 1, day);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(manualDate) ||
+      parsedDate.getFullYear() !== year ||
+      parsedDate.getMonth() !== month - 1 ||
+      parsedDate.getDate() !== day
+    ) {
+      setManualError('Use a date in YYYY-MM-DD format.');
+      return;
+    }
+    addTransaction(makeTransaction({
+      merchant: manualTitle.trim(),
+      amount,
+      date: manualDate,
+      category: manualCategory,
+      source: 'Manual',
+      isWasteful: manualWasteful,
+      wastefulReason: manualWasteful ? 'Marked as avoidable during manual entry.' : '',
+      notes: manualNotes.trim(),
+    }));
+    setManualTitle('');
+    setManualAmount('');
+    setManualNotes('');
+    setManualWasteful(false);
+    setManualError('');
+    setBillStatus('Expense added and saved on this device.');
+  }
+
+  const [chatInput, setChatInput] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+
+  async function sendChat(text = chatInput): Promise<void> {
+    const question = text.trim();
+    if (!question || chatBusy) return;
+    setChatInput('');
+    const userMessage = newMessage('user', question);
+    updateData((current) => ({ ...current, chatHistory: [...current.chatHistory, userMessage] }));
+    setChatBusy(true);
+    try {
+      const result = await answerFinanceQuestion(question, data.transactions);
+      const answer = newMessage('assistant', result.answer);
+      updateData((current) => ({ ...current, chatHistory: [...current.chatHistory, answer] }));
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
+  function toggleWasteful(id: string): void {
+    updateData((current) => ({
+      ...current,
+      transactions: current.transactions.map((item) => {
+        if (item.id !== id) return item;
+        const isWasteful = !item.isWasteful;
+        return {
+          ...item,
+          isWasteful,
+          wastefulReason: isWasteful
+            ? item.wastefulReason || 'Flagged for review. Consider whether this purchase fits your priorities.'
+            : '',
+        };
+      }),
+    }));
+  }
+
+  function renderHeader(): React.JSX.Element {
+    return (
+      <View style={[styles.header, wide && styles.wideHeader]}>
+        <View style={styles.brandLockup}>
+          <View style={styles.logoMark}>
+            <MaterialCommunityIcons name="leaf" size={20} color={COLORS.green} />
+          </View>
+          <View>
+            <Text style={styles.brandName}>SmartSpend<Text style={styles.brandAI}>AI</Text></Text>
+            <Text style={styles.brandCaption}>YOUR MONEY, IN FOCUS</Text>
+          </View>
+        </View>
+        <View style={styles.localBadge}>
+          <View style={styles.onlineDot} />
+          <Text style={styles.localBadgeText}>PRIVATE & LOCAL</Text>
+        </View>
+      </View>
+    );
+  }
+
+  function renderPageTitle(title: string, subtitle: string): React.JSX.Element {
+    return (
+      <View style={styles.pageTitle}>
+        <Text style={styles.pageHeading}>{title}</Text>
+        <Text style={styles.pageSubtitle}>{subtitle}</Text>
+      </View>
+    );
+  }
+
+  function renderDashboard(): React.JSX.Element {
+    const filters: DashboardFilter[] = ['All', 'Wasteful', ...CATEGORIES];
+    return (
+      <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.widePageContent]} showsVerticalScrollIndicator={false}>
+        {renderPageTitle('Your money, at a glance', 'A clearer picture of this month’s spending.')}
+        <View style={[styles.heroCard, wide && styles.heroWide]}>
+          <View style={styles.heroTopline}>
+            <View>
+              <Text style={styles.heroEyebrow}>TOTAL SPENT THIS MONTH</Text>
+              <Text style={styles.heroAmount}>{formatInr(totals.total)}</Text>
+            </View>
+            <View style={styles.heroIcon}><MaterialCommunityIcons name="chart-donut" size={24} color={COLORS.lime} /></View>
+          </View>
+          <View style={styles.heroDivider} />
+          <View style={styles.heroFoot}>
+            <Text style={styles.heroFootText}>{totals.count} tracked expenses</Text>
+            <Text style={styles.heroFootText}>{new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</Text>
+          </View>
+        </View>
+
+        <View style={[styles.metricGrid, wide && styles.metricGridWide]}>
+          <MetricCard label="Essential spend" amount={totals.essential} icon="shield-check-outline" tone="green" />
+          <MetricCard label="Avoidable spend" amount={totals.wasteful} icon="alert-circle-outline" tone="amber" />
+          <MetricCard
+            label="Top category"
+            amount={totals.topCategory?.amount ?? 0}
+            icon="trending-up"
+            tone="blue"
+            detail={totals.topCategory?.amount ? totals.topCategory.category : 'No activity yet'}
+          />
+        </View>
+
+        <View style={[styles.twoColumnRow, wide && styles.twoColumnWide]}>
+          <View style={[styles.card, styles.categoryCard, wide && styles.columnCard]}>
+            <SectionHeading title="Spending by category" subtitle="Where your money went" />
+            {totals.total > 0 ? totals.byCategory.map(({ category, amount }) => {
+              const percent = Math.round((amount / totals.total) * 100);
+              return (
+                <View key={category} style={styles.categoryRow}>
+                  <View style={styles.categoryLabelRow}>
+                    <Text style={styles.categoryLabel}>{category}</Text>
+                    <Text style={styles.categoryAmount}>{formatInr(amount)} <Text style={styles.percentText}>{percent}%</Text></Text>
+                  </View>
+                  <View style={styles.progressTrack}>
+                    <View style={[styles.progressFill, { width: `${Math.min(100, percent)}%` }]} />
+                  </View>
+                </View>
+              );
+            }) : (
+              <EmptyHint title="Nothing tracked yet" body="Load review data or add an expense to see your breakdown." />
+            )}
+          </View>
+
+          <View style={[styles.card, styles.reportCard, wide && styles.columnCard]}>
+            <View style={styles.reportIcon}><MaterialCommunityIcons name="calendar-month-outline" size={22} color={COLORS.green} /></View>
+            <Text style={styles.reportKicker}>MONTH-END REPORT</Text>
+            <Text style={styles.reportTitle}>Small choices, clearer progress.</Text>
+            <Text style={styles.reportCopy}>
+              {totals.total
+                ? `You’ve tracked ${formatInr(totals.total)} so far. Review your ${totals.topCategory?.category ?? 'spending'} and choose one habit to improve next month.`
+                : 'Your monthly report will take shape as you track expenses. Your data stays on this device.'}
+            </Text>
+            <Pressable style={styles.reportLink} onPress={() => router.navigate('/(tabs)/coach')}>
+              <Text style={styles.reportLinkText}>Ask your AI coach</Text>
+              <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.green} />
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={[styles.card, styles.transactionsCard]}>
+          <View style={styles.listHeader}>
+            <SectionHeading title="Recent transactions" subtitle="Review the details and adjust flags anytime" />
+            <View style={styles.headerButtons}>
+              <Pressable onPress={loadDemo} style={styles.secondaryButton}>
+                <MaterialCommunityIcons name="flask-outline" size={16} color={COLORS.green} />
+                <Text style={styles.secondaryButtonText}>Load Demo Data (Review Mode)</Text>
+              </Pressable>
+              <Pressable onPress={clearAll} style={styles.clearButton}>
+                <Text style={styles.clearButtonText}>Clear All</Text>
+              </Pressable>
+            </View>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+            {filters.map((filter) => (
+              <Pressable
+                key={filter}
+                onPress={() => setDashboardFilter(filter)}
+                style={[styles.filterChip, dashboardFilter === filter && styles.filterChipActive]}
+              >
+                <Text style={[styles.filterText, dashboardFilter === filter && styles.filterTextActive]}>{filter}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          {visibleTransactions.length ? visibleTransactions.map((transaction) => (
+            <TransactionRow key={transaction.id} transaction={transaction} onToggle={() => toggleWasteful(transaction.id)} />
+          )) : (
+            <EmptyHint
+              title={data.transactions.length ? 'No matching transactions' : 'Your spending starts here'}
+              body={data.transactions.length ? 'Choose another filter to see more activity.' : 'Load demo data or track a bank SMS, receipt, or manual expense.'}
+            />
+          )}
+        </View>
+        <Text style={styles.privacyNote}><MaterialCommunityIcons name="lock-outline" size={13} color={COLORS.muted} /> Your financial data is stored locally on this device.</Text>
+      </ScrollView>
+    );
+  }
+
+  function renderSmsTracker(): React.JSX.Element {
+    return (
+      <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.narrowPageContent]} keyboardShouldPersistTaps="handled">
+        {renderPageTitle('Track from your bank SMS', 'Paste debit or credit alerts. We’ll turn them into organized transactions.')}
+        <View style={styles.card}>
+          <SectionHeading title="Automatic inbox sync" subtitle="On Android, import recent bank alerts from your inbox." />
+          <Text style={styles.helperText}>SMS access is requested on startup and when you open this screen. Web and Expo Go keep the manual paste flow available.</Text>
+          <Pressable
+            disabled={smsSyncing}
+            onPress={() => { void syncInboxSms(); }}
+            style={[styles.primaryButton, smsSyncing && styles.buttonDisabled]}
+          >
+            {smsSyncing
+              ? <ActivityIndicator size="small" color={COLORS.green} />
+              : <MaterialCommunityIcons name="sync" size={18} color={COLORS.green} />}
+            <Text style={styles.primaryButtonText}>{smsSyncing ? 'Syncing inbox…' : 'Sync Inbox SMS Now'}</Text>
+          </Pressable>
+          {smsMessage ? <InlineMessage message={smsMessage} tone={smsMessageTone} /> : null}
+        </View>
+        <View style={styles.card}>
+          <SectionHeading title="Quick-fill a sample" subtitle="Tap a message to try the parser" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sampleChipRow}>
+            {SAMPLE_SMS.map((sample) => (
+              <Pressable key={sample.label} onPress={() => { setSmsText(sample.text); setSmsError(''); }} style={styles.sampleChip}>
+                <MaterialCommunityIcons name="message-badge-outline" size={16} color={COLORS.green} />
+                <Text style={styles.sampleChipText}>{sample.label}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <Text style={styles.fieldLabel}>BANK MESSAGE(S)</Text>
+          <TextInput
+            value={smsText}
+            onChangeText={(text) => { setSmsText(text); setSmsError(''); }}
+            placeholder="Paste one or more bank transaction SMS messages…"
+            placeholderTextColor="#9AA7A2"
+            multiline
+            textAlignVertical="top"
+            style={[styles.input, styles.smsInput]}
+          />
+          <Text style={styles.helperText}>Add one message per line. Supports HDFC, SBI, ICICI, UPI and other common alerts.</Text>
+          {smsError ? <InlineMessage message={smsError} tone="error" /> : null}
+          {smsStatus ? <InlineMessage message={smsStatus} tone="success" /> : null}
+          <Pressable disabled={smsBusy} onPress={() => { void handleSmsParse(); }} style={[styles.primaryButton, smsBusy && styles.buttonDisabled]}>
+            {smsBusy ? <ActivityIndicator size="small" color={COLORS.green} /> : <MaterialCommunityIcons name="text-box-check-outline" size={18} color={COLORS.green} />}
+            <Text style={styles.primaryButtonText}>{smsBusy ? 'Parsing messages…' : 'Parse & Track SMS'}</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.infoCard}>
+          <View style={styles.infoIcon}><MaterialCommunityIcons name="auto-fix" size={20} color={COLORS.green} /></View>
+          <View style={styles.infoCopy}>
+            <Text style={styles.infoTitle}>Smart parsing, even offline</Text>
+            <Text style={styles.infoBody}>Amounts, payees, dates, debit or credit type, categories and spending flags are detected locally when the AI service is unavailable.</Text>
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <SectionHeading title="Recently tracked" subtitle={`${data.transactions.filter((item) => item.source === 'SMS').length} SMS transaction${data.transactions.filter((item) => item.source === 'SMS').length === 1 ? '' : 's'}`} />
+          {data.transactions.filter((item) => item.source === 'SMS').slice(0, 5).map((transaction) => (
+            <TransactionRow key={transaction.id} transaction={transaction} onToggle={() => toggleWasteful(transaction.id)} />
+          ))}
+          {!data.transactions.some((item) => item.source === 'SMS') && <EmptyHint title="No SMS transactions yet" body="Paste a message above or load review data from the Overview tab." />}
+        </View>
+      </ScrollView>
+    );
+  }
+
+  function renderReceipt(receipt: ReceiptBill): React.JSX.Element {
+    return (
+      <View style={styles.receiptCard} key={receipt.id}>
+        <View style={styles.receiptHeader}>
+          <View style={styles.receiptIcon}><MaterialCommunityIcons name="receipt-text-check-outline" size={20} color={COLORS.green} /></View>
+          <View style={styles.receiptHeading}>
+            <Text style={styles.receiptMerchant}>{receipt.merchant}</Text>
+            <Text style={styles.receiptDate}>{displayDate(receipt.date)} · {receipt.items.length} items</Text>
+          </View>
+          <Text style={styles.receiptTotal}>{formatInr(receipt.total)}</Text>
+        </View>
+        <View style={styles.receiptTotals}>
+          <View style={styles.receiptSubtotal}><Text style={styles.receiptSubtotalLabel}>Food</Text><Text style={styles.receiptSubtotalAmount}>{formatInr(receipt.foodSubtotal)}</Text></View>
+          <View style={styles.receiptSubtotal}><Text style={styles.receiptSubtotalLabel}>Non-food / other</Text><Text style={styles.receiptSubtotalAmount}>{formatInr(receipt.nonFoodSubtotal)}</Text></View>
+        </View>
+        {receipt.items.map((item, index) => (
+          <View key={`${receipt.id}-${index}`} style={styles.receiptLine}>
+            <View style={styles.receiptLineTitle}>
+              <Text style={styles.receiptItemName}>{item.name}</Text>
+              <Text style={styles.receiptGroup}>{item.group}</Text>
+              {item.isWasteful ? <Text style={styles.receiptWarning}>{item.wastefulReason}</Text> : null}
+            </View>
+            <View style={styles.receiptLineAmount}>
+              <Text style={styles.receiptItemAmount}>{formatInr(item.amount)}</Text>
+              {item.isWasteful ? <MaterialCommunityIcons name="alert-circle" size={15} color={COLORS.redInk} /> : null}
+            </View>
+          </View>
+        ))}
+      </View>
+    );
+  }
+
+  function renderBills(): React.JSX.Element {
+    return (
+      <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.widePageContent]} keyboardShouldPersistTaps="handled">
+        {renderPageTitle('Bills & manual entry', 'Scan a receipt or add an expense in a few taps.')}
+        <View style={[styles.billGrid, wide && styles.billGridWide]}>
+          <View style={[styles.card, styles.scanCard, wide && styles.billColumn]}>
+            <View style={styles.cardAccentIcon}><MaterialCommunityIcons name="scan-helper" size={22} color={COLORS.green} /></View>
+            <SectionHeading title="Scan a receipt" subtitle="Extract each line item and see food vs. non-food totals." />
+            {billImage ? (
+              <Image
+                source={{ uri: billImage }}
+                style={{ width: '100%', height: 145, borderRadius: 12, marginBottom: 12, backgroundColor: COLORS.background }}
+                resizeMode="cover"
+              />
+            ) : null}
+            <View style={styles.scanButtons}>
+              {Platform.OS !== 'web' ? (
+                <Pressable disabled={billBusy} onPress={() => { void chooseReceiptImage(true); }} style={styles.outlineButton}>
+                  <MaterialCommunityIcons name="camera-outline" size={17} color={COLORS.green} />
+                  <Text style={styles.outlineButtonText}>Take photo</Text>
+                </Pressable>
+              ) : null}
+              <Pressable disabled={billBusy} onPress={() => { void chooseReceiptImage(false); }} style={[styles.outlineButton, Platform.OS === 'web' && styles.buttonFull]}>
+                <MaterialCommunityIcons name="image-outline" size={17} color={COLORS.green} />
+                <Text style={styles.outlineButtonText}>Upload image</Text>
+              </Pressable>
+            </View>
+            <Pressable disabled={billBusy} onPress={useSampleReceipt} style={styles.sampleReceiptButton}>
+              <MaterialCommunityIcons name="receipt-text-outline" size={17} color={COLORS.green} />
+              <Text style={styles.sampleReceiptText}>Try Sample Receipt OCR</Text>
+            </Pressable>
+            {billBusy ? <ActivityIndicator color={COLORS.green} style={styles.loadingSpace} /> : null}
+            {billStatus ? <InlineMessage message={billStatus} tone={billStatus.startsWith('Offline') ? 'warning' : 'success'} /> : null}
+            <Text style={styles.smallPrint}>Images are analyzed for this request. A sample receipt is shown if Gemini is unavailable.</Text>
+          </View>
+
+          <View style={[styles.card, styles.manualCard, wide && styles.billColumn]}>
+            <View style={styles.cardAccentIcon}><MaterialCommunityIcons name="pencil-outline" size={22} color={COLORS.green} /></View>
+            <SectionHeading title="Manual expense" subtitle="Add a purchase, bill, or cash expense." />
+            <Text style={styles.fieldLabel}>TITLE / MERCHANT</Text>
+            <TextInput value={manualTitle} onChangeText={setManualTitle} placeholder="e.g. Monthly electricity bill" placeholderTextColor="#9AA7A2" style={styles.input} />
+            <View style={styles.formRow}>
+              <View style={styles.formHalf}>
+                <Text style={styles.fieldLabel}>AMOUNT (₹)</Text>
+                <TextInput value={manualAmount} onChangeText={setManualAmount} placeholder="0.00" keyboardType="decimal-pad" placeholderTextColor="#9AA7A2" style={styles.input} />
+              </View>
+              <View style={styles.formHalf}>
+                <Text style={styles.fieldLabel}>DATE</Text>
+                <TextInput value={manualDate} onChangeText={setManualDate} placeholder="YYYY-MM-DD" placeholderTextColor="#9AA7A2" style={styles.input} />
+              </View>
+            </View>
+            <Text style={styles.fieldLabel}>CATEGORY</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
+              {CATEGORIES.map((category) => (
+                <Pressable key={category} onPress={() => setManualCategory(category)} style={[styles.filterChip, manualCategory === category && styles.filterChipActive]}>
+                  <Text style={[styles.filterText, manualCategory === category && styles.filterTextActive]}>{category}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <Text style={styles.fieldLabel}>NOTES (OPTIONAL)</Text>
+            <TextInput value={manualNotes} onChangeText={setManualNotes} placeholder="Add a little context…" placeholderTextColor="#9AA7A2" style={styles.input} />
+            <Pressable onPress={() => setManualWasteful(!manualWasteful)} style={styles.toggleRow}>
+              <View style={[styles.checkbox, manualWasteful && styles.checkboxChecked]}>
+                {manualWasteful ? <MaterialCommunityIcons name="check" size={14} color={COLORS.surface} /> : null}
+              </View>
+              <View style={styles.toggleCopy}>
+                <Text style={styles.toggleTitle}>Flag as potentially avoidable</Text>
+                <Text style={styles.toggleDetail}>You can change this flag later.</Text>
+              </View>
+              <MaterialCommunityIcons name="alert-circle-outline" size={19} color={manualWasteful ? COLORS.redInk : COLORS.muted} />
+            </Pressable>
+            {manualError ? <InlineMessage message={manualError} tone="error" /> : null}
+            <Pressable onPress={saveManualEntry} style={styles.primaryButton}>
+              <MaterialCommunityIcons name="plus" size={19} color={COLORS.green} />
+              <Text style={styles.primaryButtonText}>Save expense</Text>
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <SectionHeading title="Scanned bills" subtitle={`${data.receipts.length} receipt${data.receipts.length === 1 ? '' : 's'} saved`} />
+          {data.receipts.length
+            ? data.receipts.map(renderReceipt)
+            : <EmptyHint title="No receipts yet" body="Try the sample receipt or upload an image to see item-level categories." />}
+        </View>
+      </ScrollView>
+    );
+  }
+
+  function renderCoach(): React.JSX.Element {
+    return (
+      <KeyboardAvoidingView style={styles.chatPage} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={[styles.chatInner, wide && styles.chatInnerWide]}>
+          {renderPageTitle('Your personal finance coach', 'Ask a question. Get practical guidance based on your tracked spending.')}
+          <View style={styles.chatCard}>
+            <ScrollView
+              ref={chatScrollRef}
+              style={styles.chatMessages}
+              contentContainerStyle={styles.chatMessageContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {data.chatHistory.length === 0 ? (
+                <View style={styles.chatWelcome}>
+                  <View style={styles.coachAvatar}><MaterialCommunityIcons name="star-outline" size={24} color={COLORS.green} /></View>
+                  <Text style={styles.chatWelcomeTitle}>A little more clarity goes a long way.</Text>
+                  <Text style={styles.chatWelcomeText}>Ask about your spending, find patterns, or make a plan that feels doable.</Text>
+                </View>
+              ) : data.chatHistory.map((message) => (
+                <View key={message.id} style={[styles.messageRow, message.role === 'user' && styles.userMessageRow]}>
+                  {message.role === 'assistant' ? <View style={styles.messageAvatar}><MaterialCommunityIcons name="star-outline" size={14} color={COLORS.green} /></View> : null}
+                  <View style={[styles.messageBubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>
+                    <Text style={[styles.messageText, message.role === 'user' && styles.userMessageText]}>{message.text}</Text>
+                  </View>
+                </View>
+              ))}
+              {chatBusy ? (
+                <View style={styles.typingRow}>
+                  <View style={styles.messageAvatar}><MaterialCommunityIcons name="star-outline" size={14} color={COLORS.green} /></View>
+                  <View style={styles.typingBubble}><ActivityIndicator size="small" color={COLORS.green} /><Text style={styles.typingText}>Thinking through your spending…</Text></View>
+                </View>
+              ) : null}
+              {!data.transactions.length ? (
+                <View style={styles.chatContextNote}>
+                  <MaterialCommunityIcons name="information-outline" size={15} color={COLORS.blueInk} />
+                  <Text style={styles.chatContextText}>Track a few expenses for personalized answers, or load demo data from Overview.</Text>
+                </View>
+              ) : null}
+            </ScrollView>
+            <View style={styles.chatComposer}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRow}>
+                {QUICK_PROMPTS.map((prompt) => (
+                  <Pressable key={prompt} disabled={chatBusy} onPress={() => { void sendChat(prompt); }} style={styles.promptChip}>
+                    <Text style={styles.promptText}>{prompt}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+              <View style={styles.chatInputRow}>
+                <TextInput
+                  value={chatInput}
+                  onChangeText={setChatInput}
+                  placeholder="Ask your money question…"
+                  placeholderTextColor="#9AA7A2"
+                  multiline
+                  style={styles.chatInput}
+                  onSubmitEditing={() => { void sendChat(); }}
+                  returnKeyType="send"
+                />
+                <Pressable disabled={chatBusy || !chatInput.trim()} onPress={() => { void sendChat(); }} style={[styles.sendButton, (!chatInput.trim() || chatBusy) && styles.sendDisabled]}>
+                  <MaterialCommunityIcons name="arrow-up" size={21} color={COLORS.surface} />
+                </Pressable>
+              </View>
+              <Text style={styles.chatDisclaimer}>AI guidance is informational, not professional financial advice. Your chat stays on this device.</Text>
+            </View>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    );
+  }
+
+  const screen = activeTab === 'dashboard'
+    ? renderDashboard()
+    : activeTab === 'sms'
+      ? renderSmsTracker()
+      : activeTab === 'bills'
+        ? renderBills()
+        : renderCoach();
+
+  return (
+    <SafeAreaView style={styles.app}>
+      <StatusBar style="dark" />
+      {renderHeader()}
+      {storageMessage ? (
+        <View style={styles.storageWarning}>
+          <MaterialCommunityIcons name="alert-outline" size={16} color={COLORS.redInk} />
+          <Text style={styles.storageWarningText}>{storageMessage}</Text>
+        </View>
+      ) : null}
+      {!hydrated ? (
+        <View style={styles.loadingScreen}>
+          <ActivityIndicator size="large" color={COLORS.green} />
+          <Text style={styles.loadingText}>Opening your private spending space…</Text>
+        </View>
+      ) : (
+        <View style={styles.screenWrap}>{screen}</View>
+      )}
+      <View style={styles.navOuter}>
+        <View style={[styles.bottomNav, wide && styles.bottomNavWide]}>
+          {NAV_ITEMS.map((item) => {
+            const selected = activeTab === item.key;
+            return (
+              <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected }} onPress={() => router.navigate(item.href)} style={styles.navItem}>
+                <View style={[styles.navIconWrap, selected && styles.navIconSelected]}>
+                  <MaterialCommunityIcons name={item.icon} size={20} color={selected ? COLORS.green : COLORS.muted} />
+                </View>
+                <Text style={[styles.navLabel, selected && styles.navLabelSelected]}>{item.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function MetricCard({
+  label,
+  amount,
+  icon,
+  tone,
+  detail,
+}: {
+  label: string;
+  amount: number;
+  icon: keyof typeof MaterialCommunityIcons.glyphMap;
+  tone: 'green' | 'amber' | 'blue';
+  detail?: string;
+}): React.JSX.Element {
+  const iconColor = tone === 'green' ? COLORS.green : tone === 'amber' ? COLORS.amberInk : COLORS.blueInk;
+  const iconBackground = tone === 'green' ? COLORS.greenSoft : tone === 'amber' ? COLORS.amber : COLORS.blueSoft;
+  return (
+    <View style={styles.metricCard}>
+      <View style={[styles.metricIcon, { backgroundColor: iconBackground }]}><MaterialCommunityIcons name={icon} size={17} color={iconColor} /></View>
+      <Text style={styles.metricLabel}>{label}</Text>
+      <Text style={styles.metricAmount}>{formatInr(amount)}</Text>
+      {detail ? <Text style={styles.metricDetail}>{detail}</Text> : null}
+    </View>
+  );
+}
+
+function SectionHeading({ title, subtitle }: { title: string; subtitle: string }): React.JSX.Element {
+  return (
+    <View style={styles.sectionHeading}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      <Text style={styles.sectionSubtitle}>{subtitle}</Text>
+    </View>
+  );
+}
+
+function EmptyHint({ title, body }: { title: string; body: string }): React.JSX.Element {
+  return (
+    <View style={styles.emptyHint}>
+      <View style={styles.emptyIcon}><MaterialCommunityIcons name="sprout-outline" size={20} color={COLORS.green} /></View>
+      <Text style={styles.emptyTitle}>{title}</Text>
+      <Text style={styles.emptyBody}>{body}</Text>
+    </View>
+  );
+}
+
+function InlineMessage({ message, tone }: { message: string; tone: 'error' | 'success' | 'warning' }): React.JSX.Element {
+  const error = tone === 'error';
+  const warning = tone === 'warning';
+  return (
+    <View style={[styles.inlineMessage, error ? styles.inlineError : warning ? styles.inlineWarning : styles.inlineSuccess]}>
+      <MaterialCommunityIcons name={error ? 'alert-circle-outline' : warning ? 'information-outline' : 'check-circle-outline'} size={16} color={error ? COLORS.redInk : warning ? COLORS.amberInk : COLORS.green} />
+      <Text style={[styles.inlineMessageText, error ? styles.inlineErrorText : warning ? styles.inlineWarningText : styles.inlineSuccessText]}>{message}</Text>
+    </View>
+  );
+}
+
+function TransactionRow({ transaction, onToggle }: { transaction: Transaction; onToggle: () => void }): React.JSX.Element {
+  const sourceStyle = transaction.source === 'SMS'
+    ? [styles.sourceBadge, styles.sourceSms]
+    : transaction.source === 'Bill Scan'
+      ? [styles.sourceBadge, styles.sourceBill]
+      : [styles.sourceBadge, styles.sourceManual];
+  return (
+    <View style={styles.transactionRow}>
+      <View style={styles.transactionIcon}>
+        <MaterialCommunityIcons
+          name={transaction.type === 'Credit' ? 'arrow-bottom-left' : 'arrow-top-right'}
+          size={18}
+          color={transaction.type === 'Credit' ? COLORS.green : COLORS.ink}
+        />
+      </View>
+      <View style={styles.transactionMain}>
+        <View style={styles.transactionTitleLine}>
+          <Text style={styles.transactionMerchant} numberOfLines={1}>{transaction.merchant}</Text>
+          <Text style={[styles.transactionAmount, transaction.type === 'Credit' && styles.creditAmount]}>
+            {transaction.type === 'Credit' ? '+' : '−'}{formatInr(transaction.amount)}
+          </Text>
+        </View>
+        <View style={styles.transactionMeta}>
+          <Text style={styles.transactionDate}>{displayDate(transaction.date)}</Text>
+          <View style={sourceStyle}><Text style={styles.sourceText}>{transaction.source}</Text></View>
+          <View style={styles.categoryPill}><Text style={styles.categoryPillText}>{transaction.category}</Text></View>
+        </View>
+        <View style={styles.transactionBottom}>
+          <Pressable onPress={onToggle} style={[styles.wasteBadge, transaction.isWasteful ? styles.wasteBadgeActive : styles.wasteBadgeInactive]}>
+            <MaterialCommunityIcons name={transaction.isWasteful ? 'alert-circle' : 'check-circle-outline'} size={13} color={transaction.isWasteful ? COLORS.redInk : COLORS.green} />
+            <Text style={[styles.wasteBadgeText, transaction.isWasteful ? styles.wasteBadgeActiveText : styles.wasteBadgeInactiveText]}>
+              {transaction.isWasteful ? 'Wasteful' : 'Essential'}
+            </Text>
+          </Pressable>
+          {transaction.isWasteful && transaction.wastefulReason ? <Text style={styles.wasteReason}>{transaction.wastefulReason}</Text> : null}
+        </View>
+        {transaction.notes ? <Text style={styles.transactionNote}>{transaction.notes}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  app: { flex: 1, backgroundColor: COLORS.background },
+  header: {
+    minHeight: 70, paddingHorizontal: 20, paddingVertical: 12, backgroundColor: COLORS.surface,
+    borderBottomWidth: 1, borderBottomColor: COLORS.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  },
+  wideHeader: { paddingHorizontal: 30 },
+  brandLockup: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  logoMark: { width: 38, height: 38, borderRadius: 13, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
+  brandName: { color: COLORS.ink, fontSize: 17, fontWeight: '800', letterSpacing: -0.5 },
+  brandAI: { color: '#56792A' },
+  brandCaption: { marginTop: 1, color: COLORS.muted, fontSize: 9, fontWeight: '700', letterSpacing: 1.15 },
+  localBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F1F6ED', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 20 },
+  onlineDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#78A63B' },
+  localBadgeText: { color: '#58733D', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
+  storageWarning: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: COLORS.redSoft },
+  storageWarningText: { flex: 1, color: COLORS.redInk, fontSize: 12, lineHeight: 17 },
+  screenWrap: { flex: 1 },
+  loadingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  loadingText: { color: COLORS.muted, fontSize: 13 },
+  pageContent: { paddingHorizontal: 16, paddingTop: 23, paddingBottom: 26, gap: 14 },
+  widePageContent: { width: '100%', maxWidth: 1080, alignSelf: 'center', paddingHorizontal: 30, paddingTop: 28, gap: 17 },
+  narrowPageContent: { width: '100%', maxWidth: 780, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 28, gap: 17 },
+  pageTitle: { marginBottom: 2 },
+  pageHeading: { color: COLORS.ink, fontSize: 25, fontWeight: '800', letterSpacing: -0.8 },
+  pageSubtitle: { color: COLORS.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
+  heroCard: { backgroundColor: COLORS.green, borderRadius: 21, padding: 21, overflow: 'hidden' },
+  heroWide: { padding: 25 },
+  heroTopline: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  heroEyebrow: { color: '#B9C9C1', fontSize: 10, fontWeight: '700', letterSpacing: 1.05 },
+  heroAmount: { color: COLORS.surface, fontSize: 35, fontWeight: '800', marginTop: 8, letterSpacing: -1.2 },
+  heroIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: '#34564C', alignItems: 'center', justifyContent: 'center' },
+  heroDivider: { height: 1, backgroundColor: '#39594F', marginVertical: 17 },
+  heroFoot: { flexDirection: 'row', justifyContent: 'space-between' },
+  heroFootText: { color: '#CEDBD5', fontSize: 11, fontWeight: '600' },
+  metricGrid: { flexDirection: 'row', gap: 9 },
+  metricGridWide: { gap: 13 },
+  metricCard: { flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 16, padding: 13, borderWidth: 1, borderColor: COLORS.line },
+  metricIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  metricLabel: { color: COLORS.muted, fontSize: 10, lineHeight: 14, fontWeight: '600', minHeight: 27 },
+  metricAmount: { color: COLORS.ink, fontSize: 16, fontWeight: '800', marginTop: 3 },
+  metricDetail: { color: COLORS.muted, fontSize: 10, marginTop: 4, minHeight: 14 },
+  twoColumnRow: { gap: 13 },
+  twoColumnWide: { flexDirection: 'row', alignItems: 'stretch' },
+  card: { backgroundColor: COLORS.surface, borderRadius: 18, borderWidth: 1, borderColor: COLORS.line, padding: 17 },
+  categoryCard: { flex: 1.2 },
+  columnCard: { flex: 1, minWidth: 0 },
+  reportCard: { flex: 0.8, backgroundColor: '#F1F5E9', borderColor: '#E5EDD9', padding: 18 },
+  sectionHeading: { marginBottom: 16 },
+  sectionTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '700' },
+  sectionSubtitle: { color: COLORS.muted, fontSize: 11, lineHeight: 16, marginTop: 4 },
+  categoryRow: { marginTop: 12 },
+  categoryLabelRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginBottom: 7 },
+  categoryLabel: { flex: 1, color: '#4D5D57', fontSize: 11, fontWeight: '600' },
+  categoryAmount: { color: COLORS.ink, fontSize: 11, fontWeight: '700' },
+  percentText: { color: COLORS.muted, fontSize: 10, fontWeight: '500' },
+  progressTrack: { height: 6, borderRadius: 8, backgroundColor: '#EDF1EE', overflow: 'hidden' },
+  progressFill: { height: 6, minWidth: 2, borderRadius: 8, backgroundColor: '#88B850' },
+  reportIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center', marginBottom: 13 },
+  reportKicker: { color: '#72875C', fontWeight: '800', fontSize: 9, letterSpacing: 1 },
+  reportTitle: { color: COLORS.ink, fontSize: 17, fontWeight: '800', lineHeight: 22, marginTop: 7 },
+  reportCopy: { color: '#647166', fontSize: 12, lineHeight: 18, marginTop: 8 },
+  reportLink: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 15 },
+  reportLinkText: { color: COLORS.green, fontWeight: '700', fontSize: 12 },
+  transactionsCard: { paddingBottom: 8 },
+  listHeader: { gap: 2 },
+  headerButtons: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 11 },
+  secondaryButton: { backgroundColor: COLORS.lime, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, flex: 1 },
+  secondaryButtonText: { color: COLORS.green, fontWeight: '800', fontSize: 11 },
+  clearButton: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: COLORS.line },
+  clearButtonText: { color: COLORS.muted, fontSize: 11, fontWeight: '700' },
+  filterRow: { gap: 7, paddingBottom: 11, paddingRight: 4 },
+  filterChip: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 18, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: COLORS.surface },
+  filterChipActive: { backgroundColor: COLORS.green, borderColor: COLORS.green },
+  filterText: { color: COLORS.muted, fontSize: 10, fontWeight: '600' },
+  filterTextActive: { color: COLORS.surface },
+  transactionRow: { flexDirection: 'row', gap: 10, paddingVertical: 13, borderTopWidth: 1, borderTopColor: '#EDF1EE' },
+  transactionIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: '#F1F5F2', alignItems: 'center', justifyContent: 'center' },
+  transactionMain: { flex: 1, minWidth: 0 },
+  transactionTitleLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 7 },
+  transactionMerchant: { flex: 1, color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  transactionAmount: { color: COLORS.ink, fontSize: 12, fontWeight: '800' },
+  creditAmount: { color: '#3E8151' },
+  transactionMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 6 },
+  transactionDate: { color: COLORS.muted, fontSize: 10, marginRight: 2 },
+  sourceBadge: { borderRadius: 5, paddingHorizontal: 6, paddingVertical: 3 },
+  sourceSms: { backgroundColor: COLORS.blueSoft },
+  sourceBill: { backgroundColor: '#F1EAFE' },
+  sourceManual: { backgroundColor: '#F0F1F2' },
+  sourceText: { color: COLORS.blueInk, fontSize: 8, fontWeight: '800' },
+  categoryPill: { backgroundColor: '#F2F5F3', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
+  categoryPillText: { color: '#61716A', fontSize: 8, fontWeight: '700' },
+  transactionBottom: { marginTop: 7, gap: 5 },
+  wasteBadge: { alignSelf: 'flex-start', borderRadius: 7, paddingHorizontal: 7, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  wasteBadgeActive: { backgroundColor: COLORS.redSoft },
+  wasteBadgeInactive: { backgroundColor: COLORS.greenSoft },
+  wasteBadgeText: { fontSize: 9, fontWeight: '800' },
+  wasteBadgeActiveText: { color: COLORS.redInk },
+  wasteBadgeInactiveText: { color: COLORS.green },
+  wasteReason: { color: '#8C5448', fontSize: 10, lineHeight: 15 },
+  transactionNote: { color: COLORS.muted, fontSize: 10, marginTop: 5 },
+  emptyHint: { alignItems: 'center', paddingHorizontal: 15, paddingVertical: 24 },
+  emptyIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 9 },
+  emptyTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  emptyBody: { color: COLORS.muted, fontSize: 11, lineHeight: 16, textAlign: 'center', maxWidth: 280, marginTop: 4 },
+  privacyNote: { color: COLORS.muted, textAlign: 'center', fontSize: 10, marginTop: 1, marginBottom: 5 },
+  infoCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 15, backgroundColor: '#EDF4E7', borderWidth: 1, borderColor: '#E0EBD7', borderRadius: 16 },
+  infoIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
+  infoCopy: { flex: 1 },
+  infoTitle: { color: COLORS.green, fontSize: 12, fontWeight: '800' },
+  infoBody: { color: '#617265', fontSize: 11, lineHeight: 16, marginTop: 4 },
+  sampleChipRow: { gap: 8, paddingBottom: 14 },
+  sampleChip: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FAFCFA' },
+  sampleChipText: { color: COLORS.green, fontSize: 10, fontWeight: '700' },
+  fieldLabel: { color: '#64736D', fontSize: 9, fontWeight: '800', letterSpacing: 0.85, marginBottom: 7, marginTop: 4 },
+  input: { minHeight: 43, borderWidth: 1, borderColor: COLORS.line, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, color: COLORS.ink, fontSize: 12, backgroundColor: '#FCFDFC' },
+  smsInput: { minHeight: 138, paddingTop: 12, lineHeight: 18 },
+  helperText: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 7, marginBottom: 9 },
+  primaryButton: { minHeight: 46, borderRadius: 12, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 12 },
+  primaryButtonText: { color: COLORS.green, fontSize: 12, fontWeight: '800' },
+  buttonDisabled: { opacity: 0.65 },
+  inlineMessage: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9, marginTop: 8 },
+  inlineError: { backgroundColor: COLORS.redSoft },
+  inlineWarning: { backgroundColor: COLORS.amber },
+  inlineSuccess: { backgroundColor: COLORS.greenSoft },
+  inlineMessageText: { flex: 1, fontSize: 10, lineHeight: 15 },
+  inlineErrorText: { color: COLORS.redInk },
+  inlineWarningText: { color: COLORS.amberInk },
+  inlineSuccessText: { color: COLORS.green },
+  billGrid: { gap: 13 },
+  billGridWide: { flexDirection: 'row', alignItems: 'flex-start' },
+  billColumn: { flex: 1, minWidth: 0 },
+  scanCard: { paddingBottom: 18 },
+  manualCard: { paddingBottom: 18 },
+  cardAccentIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  scanButtons: { flexDirection: 'row', gap: 9, marginTop: 2 },
+  outlineButton: { flex: 1, minHeight: 42, borderWidth: 1, borderColor: '#C9D8CF', borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
+  buttonFull: { width: '100%' },
+  outlineButtonText: { color: COLORS.green, fontSize: 11, fontWeight: '700' },
+  sampleReceiptButton: { minHeight: 42, backgroundColor: '#F2F6EC', borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, marginTop: 9 },
+  sampleReceiptText: { color: COLORS.green, fontSize: 11, fontWeight: '800' },
+  smallPrint: { color: COLORS.muted, fontSize: 9, lineHeight: 14, textAlign: 'center', marginTop: 9 },
+  loadingSpace: { marginTop: 10 },
+  formRow: { flexDirection: 'row', gap: 9 },
+  formHalf: { flex: 1 },
+  manualCategories: { gap: 7, paddingBottom: 10 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, backgroundColor: '#F7F9F7', borderRadius: 11, marginTop: 13 },
+  checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, borderColor: '#B8C6BE', alignItems: 'center', justifyContent: 'center' },
+  checkboxChecked: { backgroundColor: COLORS.green, borderColor: COLORS.green },
+  toggleCopy: { flex: 1 },
+  toggleTitle: { color: COLORS.ink, fontSize: 11, fontWeight: '700' },
+  toggleDetail: { color: COLORS.muted, fontSize: 9, marginTop: 3 },
+  receiptCard: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 14, padding: 13, marginTop: 11 },
+  receiptHeader: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  receiptIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center' },
+  receiptHeading: { flex: 1 },
+  receiptMerchant: { color: COLORS.ink, fontSize: 12, fontWeight: '800' },
+  receiptDate: { color: COLORS.muted, fontSize: 9, marginTop: 3 },
+  receiptTotal: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
+  receiptTotals: { flexDirection: 'row', gap: 8, marginVertical: 11 },
+  receiptSubtotal: { flex: 1, backgroundColor: '#F5F8F5', borderRadius: 9, padding: 9 },
+  receiptSubtotalLabel: { color: COLORS.muted, fontSize: 9 },
+  receiptSubtotalAmount: { color: COLORS.ink, fontSize: 11, fontWeight: '800', marginTop: 4 },
+  receiptLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, paddingVertical: 9, borderTopWidth: 1, borderTopColor: '#EDF1EE' },
+  receiptLineTitle: { flex: 1 },
+  receiptItemName: { color: COLORS.ink, fontSize: 10, fontWeight: '700' },
+  receiptGroup: { color: COLORS.muted, fontSize: 9, marginTop: 3 },
+  receiptWarning: { color: COLORS.redInk, fontSize: 9, lineHeight: 13, marginTop: 4 },
+  receiptLineAmount: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  receiptItemAmount: { color: COLORS.ink, fontSize: 10, fontWeight: '700' },
+  chatPage: { flex: 1 },
+  chatInner: { flex: 1, paddingHorizontal: 16, paddingTop: 22, paddingBottom: 9 },
+  chatInnerWide: { width: '100%', maxWidth: 900, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 25 },
+  chatCard: { flex: 1, minHeight: 200, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.line, borderRadius: 18, overflow: 'hidden' },
+  chatMessages: { flex: 1 },
+  chatMessageContent: { padding: 15, gap: 12 },
+  chatWelcome: { alignItems: 'center', paddingTop: 32, paddingHorizontal: 20 },
+  coachAvatar: { width: 50, height: 50, borderRadius: 17, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  chatWelcomeTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  chatWelcomeText: { color: COLORS.muted, fontSize: 11, lineHeight: 17, textAlign: 'center', maxWidth: 270, marginTop: 6 },
+  messageRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, maxWidth: '90%' },
+  userMessageRow: { alignSelf: 'flex-end', justifyContent: 'flex-end' },
+  messageAvatar: { width: 24, height: 24, borderRadius: 8, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center', marginBottom: 3 },
+  messageBubble: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14 },
+  assistantBubble: { backgroundColor: '#F1F5F2', borderBottomLeftRadius: 4 },
+  userBubble: { backgroundColor: COLORS.green, borderBottomRightRadius: 4 },
+  messageText: { color: COLORS.ink, fontSize: 12, lineHeight: 18 },
+  userMessageText: { color: COLORS.surface },
+  typingRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  typingBubble: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 13, backgroundColor: '#F1F5F2' },
+  typingText: { color: COLORS.muted, fontSize: 10 },
+  chatContextNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, backgroundColor: COLORS.blueSoft, borderRadius: 10, padding: 9, marginTop: 8 },
+  chatContextText: { flex: 1, color: COLORS.blueInk, fontSize: 10, lineHeight: 15 },
+  chatComposer: { borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#FCFDFC' },
+  promptRow: { gap: 7, paddingBottom: 10 },
+  promptChip: { borderWidth: 1, borderColor: '#DDE6DF', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: COLORS.surface },
+  promptText: { color: COLORS.green, fontSize: 9, fontWeight: '700' },
+  chatInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, borderWidth: 1, borderColor: COLORS.line, borderRadius: 14, paddingLeft: 11, paddingRight: 5, paddingVertical: 5, backgroundColor: COLORS.surface },
+  chatInput: { flex: 1, maxHeight: 82, minHeight: 34, color: COLORS.ink, fontSize: 12, lineHeight: 18, paddingTop: 8, paddingBottom: 6 },
+  sendButton: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.green, alignItems: 'center', justifyContent: 'center' },
+  sendDisabled: { opacity: 0.4 },
+  chatDisclaimer: { color: COLORS.muted, textAlign: 'center', fontSize: 8, lineHeight: 12, marginTop: 8 },
+  navOuter: { backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.line },
+  bottomNav: { height: Platform.OS === 'web' ? 66 : 67, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 5 },
+  bottomNavWide: { maxWidth: 780, width: '100%', alignSelf: 'center' },
+  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, height: '100%' },
+  navIconWrap: { width: 36, height: 30, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  navIconSelected: { backgroundColor: '#EAF3E1' },
+  navLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '600' },
+  navLabelSelected: { color: COLORS.green, fontWeight: '800' },
+});

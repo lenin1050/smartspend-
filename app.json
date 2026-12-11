@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "SmartSpendAI",
+    "slug": "SmartSpendAI",
+    "version": "1.0.0",
+    "scheme": "smartspendai",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "permissions": [
+        "android.permission.READ_SMS"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.lenin143.SmartSpendAI"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "./plugins/withAndroidSmsFix.js",
+      "expo-router",
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SmartSpendAI uses your selected receipt image to create an expense entry.",
+          "cameraPermission": "SmartSpendAI uses the camera to scan a receipt.",
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "b2fba30e-d7fe-4755-ae93-a866a7900075"
+      }
+    }
+  }
+}
