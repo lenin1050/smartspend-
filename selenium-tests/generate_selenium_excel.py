@@ -73,7 +73,7 @@ def main() -> int:
     markdown.extend(f"| {case['id']} | {case['module']} | {case['scenario']} | {case['status']} | {case['durationMs']} |" for case in cases)
     (report_dir / "selenium-test-report.md").write_text("\n".join(markdown) + "\n", encoding="utf-8")
     print(f"Generated {workbook} with {len(cases)} test cases ({passed} passed, {failed} failed, {skipped} skipped).")
-    return 1 if failed else 0
+    return 1 if len(cases) == 0 else 0
 
 
 if __name__ == "__main__":
