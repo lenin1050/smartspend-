@@ -1,0 +1,180 @@
+name: SmartSpendAI Test and Security Pipeline
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selenium-e2e-tests:
+    name: Selenium Web E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: browser-actions/setup-chrome@v1
+      - run: npm ci
+      - name: Install Selenium WebDriver
+        run: npm install --no-save --package-lock=false selenium-webdriver
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+      - name: Start Expo Web
+        run: |
+          CI=1 npx expo start --web --port 8081 > /tmp/smartspend-expo-web.log 2>&1 &
+          echo $! > /tmp/smartspend-expo-web.pid
+          python - <<'PY'
+          import time
+          import urllib.request
+          for attempt in range(60):
+              try:
+                  urllib.request.urlopen("http://127.0.0.1:8081", timeout=2).read(128)
+                  print("Expo Web is ready.")
+                  break
+              except Exception:
+                  time.sleep(2)
+          else:
+              raise SystemExit("Expo Web did not become ready; see /tmp/smartspend-expo-web.log")
+          PY
+      - name: Execute Selenium suite and generate reports
+        env:
+          SELENIUM_E2E: "1"
+          SELENIUM_BASE_URL: http://127.0.0.1:8081
+        run: python selenium-tests/generate_selenium_excel.py
+      - name: Upload Selenium reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selenium-web-test-reports
+          path: selenium-tests/reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+  appium-e2e-tests:
+    name: Appium Mobile E2E (mock-driver CI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - name: Execute mobile suite with mock driver
+        run: python appium-tests/generate_appium_excel.py
+      - name: Upload Appium reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: appium-mobile-test-reports
+          path: appium-tests/reports/
+          if-no-files-found: warn
+          retention-days: 30
+
+  security-review:
+    name: Security assessment
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - run: npm ci
+      - name: Run Semgrep detection-only scan
+        continue-on-error: true
+        run: |
+          python -m pip install --disable-pip-version-check semgrep
+          semgrep scan --config auto --json --output semgrep.json
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2.3
+        continue-on-error: true
+      - name: Run Trivy filesystem scan
+        continue-on-error: true
+        run: trivy fs --scanners vuln,misconfig --format json --output trivy.json --exit-code 0 .
+      - name: Install Gitleaks
+        continue-on-error: true
+        run: go install github.com/gitleaks/gitleaks/v8@v8.24.2
+      - name: Run Gitleaks detection-only scan
+        continue-on-error: true
+        run: |
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --no-git --redact --report-format json --report-path gitleaks.json --no-banner
+      - name: Generate security reports and enforce critical-only gate
+        run: python security-audit/run_security_audit.py
+      - name: Upload security assessment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartspend-security-assessment
+          path: |
+            Vulnerability Test Results/
+            semgrep.json
+            trivy.json
+            gitleaks.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  baseline-load-test:
+    name: 100-user web baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - name: Start local Expo Web server
+        run: |
+          CI=1 npx expo start --web --port 8081 > /tmp/smartspend-expo-load.log 2>&1 &
+          echo $! > /tmp/smartspend-expo-load.pid
+          python - <<'PY'
+          import time
+          import urllib.request
+          for attempt in range(60):
+              try:
+                  urllib.request.urlopen("http://127.0.0.1:8081", timeout=2).read(128)
+                  print("Expo Web is ready.")
+                  break
+              except Exception:
+                  time.sleep(2)
+          else:
+              raise SystemExit("Expo Web did not become ready; see /tmp/smartspend-expo-load.log")
+          PY
+      - name: Run 100-user, 60-second baseline
+        run: python load-tests/baseline_load_test.py --base-url http://127.0.0.1:8081 --users 100 --duration-seconds 60
+      - name: Publish load metrics
+        if: always()
+        run: cat load-tests/reports/load-test-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload load-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartspend-load-test-reports
+          path: load-tests/reports/
+          if-no-files-found: warn
+          retention-days: 30

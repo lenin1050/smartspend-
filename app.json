@@ -37,7 +37,8 @@
           "cameraPermission": "SmartSpendAI uses the camera to scan a receipt.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "extra": {
       "router": {

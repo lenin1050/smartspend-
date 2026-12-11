@@ -1,0 +1,60 @@
+name: SmartSpendAI Security Review
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  security-review:
+    name: Detection-only security review
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - run: npm ci
+      - name: Run Semgrep detection-only scan
+        continue-on-error: true
+        run: |
+          python -m pip install --disable-pip-version-check semgrep
+          semgrep scan --config auto --json --output semgrep.json
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@v0.2.3
+        continue-on-error: true
+      - name: Run Trivy filesystem scan
+        continue-on-error: true
+        run: trivy fs --scanners vuln,misconfig --format json --output trivy.json --exit-code 0 .
+      - name: Install Gitleaks
+        continue-on-error: true
+        run: go install github.com/gitleaks/gitleaks/v8@v8.24.2
+      - name: Run Gitleaks detection-only scan
+        continue-on-error: true
+        run: |
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --no-git --redact --report-format json --report-path gitleaks.json --no-banner
+      - name: Generate security reports and enforce critical-only gate
+        run: python security-audit/run_security_audit.py
+      - name: Upload security assessment
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartspend-security-review
+          path: |
+            Vulnerability Test Results/
+            semgrep.json
+            trivy.json
+            gitleaks.json
+          if-no-files-found: warn
+          retention-days: 30

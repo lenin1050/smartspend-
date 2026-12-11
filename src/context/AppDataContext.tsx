@@ -26,6 +26,7 @@ const AppDataContext = createContext<AppDataContextValue | null>(null);
 export function AppDataProvider({ children }: React.PropsWithChildren): React.JSX.Element {
   const [data, setData] = useState<AppData>(EMPTY_APP_DATA);
   const [hydrated, setHydrated] = useState(false);
+  const [storageAvailable, setStorageAvailable] = useState(false);
   const [storageMessage, setStorageMessage] = useState('');
   const [smsSyncing, setSmsSyncing] = useState(false);
   const [smsMessage, setSmsMessage] = useState('');
@@ -51,10 +52,11 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
             saved.transactions.flatMap((transaction) => transaction.externalId ? [transaction.externalId] : []),
           );
           setData(saved);
+          setStorageAvailable(true);
         }
       })
       .catch(() => {
-        if (active) setStorageMessage('Saved data could not be loaded. New changes may not persist on this device.');
+        if (active) setStorageMessage('Saved data could not be loaded and was left untouched. New changes will not persist until the storage issue is resolved.');
       })
       .finally(() => {
         if (active) setHydrated(true);
@@ -65,7 +67,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !storageAvailable) return;
     const timer = setTimeout(() => {
       saveAppData(data)
         .then(() => setStorageMessage(''))
@@ -74,7 +76,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
         });
     }, 120);
     return () => clearTimeout(timer);
-  }, [data, hydrated]);
+  }, [data, hydrated, storageAvailable]);
 
   const trackSmsMessages = useCallback(async (messages: NativeSmsMessage[]): Promise<number> => {
     const freshMessages: NativeSmsMessage[] = [];
