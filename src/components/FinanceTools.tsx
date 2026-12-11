@@ -36,7 +36,7 @@ export type FinanceToolScreen = 'more' | 'accounts' | 'transactions' | 'stats' |
 export type FinanceToolTarget = Exclude<FinanceToolScreen, 'more'>;
 
 const GROUPS: AccountGroup[] = ['Cash', 'Bank Accounts', 'Cards', 'UPI / Wallets'];
-const COLORS = ['#173A32', '#88B850', '#E4A747', '#5D7EBC', '#BA6C8A', '#619B9E', '#9477B5', '#C97943'];
+const COLORS = ['#183F33', '#88B850', '#E4A747', '#5D7EBC', '#BA6C8A', '#619B9E', '#9477B5', '#C97943'];
 const CATEGORY_ICONS = ['tag-outline', 'heart-outline', 'briefcase-outline', 'home-outline', 'school-outline', 'medical-bag', 'airplane', 'shopping-outline'];
 const TODAY_DATE = new Date();
 const TODAY = `${TODAY_DATE.getFullYear()}-${String(TODAY_DATE.getMonth() + 1).padStart(2, '0')}-${String(TODAY_DATE.getDate()).padStart(2, '0')}`;
@@ -641,6 +641,7 @@ export function FinanceTools({
           {data.transfers.slice(0, 5).map((transfer) => (
             <Text key={transfer.id} style={styles.muted}>{data.accounts.find((account) => account.id === transfer.fromAccountId)?.name} → {data.accounts.find((account) => account.id === transfer.toAccountId)?.name} · {formatInr(transfer.amount)} · {transfer.date}</Text>
           ))}
+          {!data.transfers.length ? <Text style={[styles.muted, styles.emptyState]}>No transfers recorded yet.</Text> : null}
         </View>
       </>
     );
@@ -713,7 +714,9 @@ export function FinanceTools({
             <>
               <TextInput value={selectedDate} onChangeText={setSelectedDate} placeholder="Choose day: YYYY-MM-DD" style={styles.input} />
               <Text style={styles.muted}>Income {formatInr(dailyIncome)} · Expenses {formatInr(dailyExpense)}</Text>
-              {dayTransactions.map((transaction) => <TransactionLine key={transaction.id} transaction={transaction} data={data} onFlag={toggleTransactionFlag} />)}
+              {dayTransactions.length
+                ? dayTransactions.map((transaction) => <TransactionLine key={transaction.id} transaction={transaction} data={data} onFlag={toggleTransactionFlag} />)
+                : <Text style={[styles.muted, styles.emptyState]}>No transactions on this day yet.</Text>}
             </>
           ) : viewMode === 'Calendar' ? (
             <>
@@ -726,12 +729,14 @@ export function FinanceTools({
               <Text style={styles.muted}>Select a date to view its transactions. Amounts in cells are ₹.</Text>
             </>
           ) : (
-            [...monthlyRollup.entries()].sort((left, right) => right[0].localeCompare(left[0])).map(([month, totals]) => <View key={month} style={styles.itemRow}><View style={styles.grow}><Text style={styles.title}>{monthLabel(month)}</Text><Text style={styles.muted}>Income {formatInr(totals.income)}</Text></View><Text style={styles.amount}>Spent {formatInr(totals.expense)}</Text></View>)
+            monthlyRollup.size
+              ? [...monthlyRollup.entries()].sort((left, right) => right[0].localeCompare(left[0])).map(([month, totals]) => <View key={month} style={styles.itemRow}><View style={styles.grow}><Text style={styles.title}>{monthLabel(month)}</Text><Text style={styles.muted}>Income {formatInr(totals.income)}</Text></View><Text style={styles.amount}>Spent {formatInr(totals.expense)}</Text></View>)
+              : <Text style={[styles.muted, styles.emptyState]}>No monthly activity yet.</Text>
           )}
         </View>
         <View style={styles.card}>
           <Heading title="Starred templates" subtitle="Save a frequent transaction for quick re-entry." />
-          {!starred.length ? <Text style={styles.muted}>Tap the star on any transaction to save it as a template.</Text> : starred.map((template) => <Pressable key={template.id} onPress={() => { setQuickTitle(template.merchant); setQuickAmount(String(template.amount)); setQuickType(template.type); setQuickCategory(template.category); setQuickAccountSelection(template.accountId); setQuickTags(template.tags); setShowQuickEntry(true); }} style={styles.destinationRow}><MaterialCommunityIcons name="star" size={18} color="#D19A36" /><Text style={styles.title}>{template.merchant} · {formatInr(template.amount)}</Text></Pressable>)}
+          {!starred.length ? <Text style={[styles.muted, styles.emptyState]}>Tap the star on any transaction to save it as a template.</Text> : starred.map((template) => <Pressable key={template.id} onPress={() => { setQuickTitle(template.merchant); setQuickAmount(String(template.amount)); setQuickType(template.type); setQuickCategory(template.category); setQuickAccountSelection(template.accountId); setQuickTags(template.tags); setShowQuickEntry(true); }} style={styles.destinationRow}><MaterialCommunityIcons name="star" size={18} color="#D19A36" /><Text style={styles.title}>{template.merchant} · {formatInr(template.amount)}</Text></Pressable>)}
         </View>
       </>
     );
@@ -766,7 +771,7 @@ export function FinanceTools({
         </View>
         <Heading title="Category breakdown" subtitle={`${rows.length} categories · share of ${statsType.toLowerCase()} total`} />
         {rows.map(([category, amount], index) => <Pressable key={category} onPress={() => setStatsCategory(statsCategory === category ? '' : category)} style={[styles.itemRow, statsCategory === category && styles.selectedRow]}><View style={[styles.legendDot, { backgroundColor: COLORS[index % COLORS.length] }]} /><View style={styles.grow}><Text style={styles.title}>{category}</Text><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${total ? Math.min(100, amount / total * 100) : 0}%`, backgroundColor: COLORS[index % COLORS.length] }]} /></View></View><View><Text style={styles.amount}>{formatInr(amount)}</Text><Text style={styles.muted}>{total ? Math.round(amount / total * 100) : 0}%</Text></View></Pressable>)}
-        {!rows.length ? <Text style={styles.muted}>No {statsType.toLowerCase()} transactions in this month yet.</Text> : null}
+        {!rows.length ?         <Text style={[styles.muted, styles.emptyState]}>No {statsType.toLowerCase()} transactions in this month yet.</Text> : null}
         {statsCategory ? (
           <View>
             <Heading title={`${statsCategory} transactions`} subtitle="Tap a category again to close this breakdown." />
@@ -794,7 +799,7 @@ export function FinanceTools({
             const ratio = spent / budget.amount;
             return <View key={budget.id} style={styles.budgetRow}><View style={styles.headingRow}><Text style={styles.title}>{budget.category ?? 'All categories'}</Text><Text style={[styles.amount, ratio >= 1 ? styles.alertText : ratio >= 0.8 ? styles.warnText : null]}>{ratio >= 1 ? 'Overspent · ' : ratio >= 0.8 ? 'Near cap · ' : ''}{formatInr(spent)} / {formatInr(budget.amount)}</Text></View><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, ratio * 100)}%`, backgroundColor: ratio >= 1 ? '#BA5948' : ratio >= 0.8 ? '#D19A36' : GREEN }]} /></View><Pressable onPress={() => patchData({ budgets: data.budgets.filter((item) => item.id !== budget.id) })} style={styles.textButton}><Text style={styles.textButtonText}>Remove cap</Text></Pressable></View>;
           })}
-          {!currentBudgets.length ? <Text style={styles.muted}>No budget caps for {monthLabel(selectedMonth)} yet.</Text> : null}
+          {!currentBudgets.length ? <Text style={[styles.muted, styles.emptyState]}>No budget caps for {monthLabel(selectedMonth)} yet.</Text> : null}
           <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous month</Text></Pressable><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next month ›</Text></Pressable></View>
         </View>
         <View style={styles.card}>
@@ -807,8 +812,10 @@ export function FinanceTools({
           <View style={styles.colorRow}>{COLORS.map((color) => <Pressable key={color} accessibilityLabel={`Choose ${color}`} onPress={() => setCategoryColor(color)} style={[styles.colorSwatch, { backgroundColor: color }, categoryColor === color && styles.colorSwatchSelected]} />)}</View>
           <Action label={editingCategoryId ? 'Update category' : 'Add category'} onPress={saveCustomCategory} />
           {data.customCategories.map((category) => <View key={category.id} style={styles.itemRow}><View style={[styles.legendDot, { backgroundColor: category.color }]} /><MaterialCommunityIcons name={category.icon as keyof typeof MaterialCommunityIcons.glyphMap} size={17} color={category.color} /><View style={styles.grow}><Text style={styles.title}>{category.name}</Text><Text style={styles.muted}>{category.type}</Text></View><Pressable onPress={() => { setEditingCategoryId(category.id); setCategoryName(category.name); setCategoryKind(category.type); setCategoryIcon(category.icon); setCategoryColor(category.color); }} style={styles.smallButton}><Text style={styles.smallButtonText}>Edit</Text></Pressable><Pressable onPress={() => patchData({ customCategories: data.customCategories.filter((item) => item.id !== category.id) })} style={styles.smallButton}><Text style={styles.smallButtonText}>Remove</Text></Pressable></View>)}
+          {!data.customCategories.length ? <Text style={[styles.muted, styles.emptyState]}>Your custom categories will appear here.</Text> : null}
           <View style={styles.row}><TextInput value={tagDraft} onChangeText={setTagDraft} placeholder="Add a custom tag" style={[styles.input, styles.half]} /><Action label="Add tag" onPress={addTag} /></View>
           <View style={styles.chipRow}>{data.customTags.map((tag) => <Pressable key={tag} onPress={() => patchData({ customTags: data.customTags.filter((item) => item !== tag) })} style={styles.chip}><Text style={styles.chipText}>#{tag} ×</Text></Pressable>)}</View>
+          {!data.customTags.length ? <Text style={styles.muted}>No custom tags yet.</Text> : null}
         </View>
         <View style={styles.card}>
           <Heading title="Recurring bills" subtitle="Tag regular payments and add them to the ledger when paid." />
@@ -819,6 +826,7 @@ export function FinanceTools({
           {data.customTags.length ? <TagSelection tags={data.customTags} selected={recurringTags} onToggle={(tag) => setRecurringTags(recurringTags.includes(tag) ? recurringTags.filter((item) => item !== tag) : [...recurringTags, tag])} /> : null}
           <Action label="Add recurring bill" onPress={addRecurringBill} />
           {data.recurringBills.map((bill) => <View key={bill.id} style={styles.itemRow}><View style={styles.grow}><Text style={styles.title}>{bill.title} · {formatInr(bill.amount)}</Text><Text style={styles.muted}>{bill.category} · due {bill.nextDueDate} · {bill.cadence}</Text></View><Pressable onPress={() => addRecurringToLedger(bill)} style={styles.smallButton}><Text style={styles.smallButtonText}>Mark paid</Text></Pressable><Pressable onPress={() => patchData({ recurringBills: data.recurringBills.filter((item) => item.id !== bill.id) })} style={styles.smallButton}><Text style={styles.smallButtonText}>Remove</Text></Pressable></View>)}
+          {!data.recurringBills.length ? <Text style={[styles.muted, styles.emptyState]}>No recurring bills saved yet.</Text> : null}
         </View>
         <View style={styles.card}>
           <Heading title="Merchant rules" subtitle="Automatically categorize matching SMS and manual entries." />
@@ -826,6 +834,7 @@ export function FinanceTools({
           <Chips values={categories} selected={ruleCategory} onSelect={setRuleCategory} />
           <Action label="Add merchant rule" onPress={addMerchantRule} />
           {data.merchantRules.map((rule) => <View key={rule.id} style={styles.itemRow}><Text style={styles.grow}>{rule.merchant} → {rule.category}</Text><Pressable onPress={() => patchData({ merchantRules: data.merchantRules.filter((item) => item.id !== rule.id) })} style={styles.smallButton}><Text style={styles.smallButtonText}>Remove</Text></Pressable></View>)}
+          {!data.merchantRules.length ? <Text style={[styles.muted, styles.emptyState]}>No merchant rules saved yet.</Text> : null}
         </View>
       </>
     );
@@ -882,6 +891,12 @@ export function FinanceTools({
     budgets: 'Set limits and create rules that fit your habits.',
     settings: 'Control local backups, privacy, and reminders.',
   };
+  const tone = noticeTone(notice);
+  const toneStyle = tone === 'error'
+    ? styles.noticeError
+    : tone === 'warning'
+      ? styles.noticeWarning
+      : styles.noticeSuccess;
 
   return (
     <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
@@ -892,13 +907,13 @@ export function FinanceTools({
             : screen === 'stats' ? renderStats()
               : screen === 'budgets' ? renderBudgets()
                 : renderSettings()}
-      {notice ? <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text> : null}
+      {notice ? <Text accessibilityRole="alert" style={[styles.notice, toneStyle]}>{notice}</Text> : null}
     </ScrollView>
   );
 }
 
 function Summary({ label, amount }: { label: string; amount: number }): React.JSX.Element {
-  return <View style={styles.summaryCard}><Text style={styles.muted}>{label}</Text><Text style={styles.summaryAmount}>{formatInr(amount)}</Text></View>;
+  return <View style={styles.summaryCard}><Text style={styles.muted}>{label}</Text><Text numberOfLines={1} style={styles.summaryAmount}>{formatInr(amount)}</Text></View>;
 }
 
 function Heading({ title, subtitle }: { title: string; subtitle: string }): React.JSX.Element {
@@ -951,86 +966,107 @@ function TransactionLine({
   return (
     <View style={styles.ledgerRow}>
       <View style={styles.grow}><Text style={styles.title}>{transaction.merchant}</Text><Text style={styles.muted}>{transaction.category} · {account} · {transaction.source}</Text><Text style={styles.muted}>{transaction.date}{transaction.tags.length ? ` · ${transaction.tags.map((tag) => `#${tag}`).join(' ')}` : ''}</Text></View>
-      <Text style={[styles.amount, transaction.type === 'Credit' && styles.creditText]}>{transaction.type === 'Credit' ? '+' : '−'}{formatInr(transaction.amount)}</Text>
+      <Text numberOfLines={1} style={[styles.amount, transaction.type === 'Credit' && styles.creditText]}>{transaction.type === 'Credit' ? '+' : '−'}{formatInr(transaction.amount)}</Text>
       <Pressable accessibilityLabel={transaction.isStarred ? 'Unstar template' : 'Star template'} onPress={() => onFlag(transaction.id, 'isStarred')}><MaterialCommunityIcons name={transaction.isStarred ? 'star' : 'star-outline'} size={19} color="#D19A36" /></Pressable>
       <Pressable accessibilityLabel={transaction.isRecurring ? 'Remove recurring flag' : 'Mark recurring'} onPress={() => onFlag(transaction.id, 'isRecurring')}><MaterialCommunityIcons name={transaction.isRecurring ? 'repeat' : 'repeat-off'} size={19} color={MUTED} /></Pressable>
     </View>
   );
 }
 
-const GREEN = '#173A32';
-const MUTED = '#71807B';
+const GREEN = '#183F33';
+const MUTED = '#687770';
+const INK = '#172420';
+const SURFACE = '#FFFFFF';
+const SUBTLE_SURFACE = '#F6F8F6';
+const BORDER = '#E2E9E5';
+const DIVIDER = '#EDF1EE';
+const GREEN_SOFT = '#E9F2EC';
+const DANGER = '#A34236';
+const DANGER_SOFT = '#FCEBE8';
+const WARNING = '#875A13';
+const WARNING_SOFT = '#FFF2D8';
+
+function noticeTone(message: string): 'error' | 'warning' | 'success' {
+  if (/^(Enter |Choose |A card cannot|Transfer exceeds|Export failed|Import failed|Could not)/.test(message)) return 'error';
+  if (/already|within 5 seconds/i.test(message)) return 'warning';
+  return 'success';
+}
+
 const styles = StyleSheet.create({
-  page: { paddingHorizontal: 16, paddingTop: 22, paddingBottom: 36, gap: 14, width: '100%', maxWidth: 1050, alignSelf: 'center' },
+  page: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 40, gap: 16, width: '100%', maxWidth: 1050, alignSelf: 'center' },
   pageHeading: { marginBottom: 2 },
-  pageTitle: { color: '#182321', fontSize: 26, fontWeight: '800', letterSpacing: -0.5 },
-  pageSubtitle: { color: MUTED, fontSize: 13, lineHeight: 19, marginTop: 4 },
-  card: { backgroundColor: '#fff', borderRadius: 18, borderWidth: 1, borderColor: '#E4EBE8', padding: 16, gap: 12 },
+  pageTitle: { color: INK, fontSize: 25, fontWeight: '800', letterSpacing: -0.5 },
+  pageSubtitle: { color: MUTED, fontSize: 13, lineHeight: 20, marginTop: 5 },
+  card: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, padding: 17, gap: 13, shadowColor: GREEN, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   heading: { gap: 3, marginBottom: 2 },
   headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  sectionTitle: { color: '#182321', fontSize: 16, fontWeight: '800' },
-  title: { color: '#182321', fontSize: 13, fontWeight: '700' },
-  muted: { color: MUTED, fontSize: 11, lineHeight: 16 },
+  sectionTitle: { color: INK, fontSize: 16, fontWeight: '800' },
+  title: { color: INK, fontSize: 13, fontWeight: '700' },
+  muted: { color: MUTED, fontSize: 11, lineHeight: 17 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   half: { flex: 1, minWidth: 120 },
   grow: { flex: 1, gap: 2 },
-  input: { minHeight: 43, borderWidth: 1, borderColor: '#DDE6E1', borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, color: '#182321', fontSize: 13, backgroundColor: '#FCFDFC' },
+  input: { minHeight: 44, borderWidth: 1, borderColor: BORDER, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, color: INK, fontSize: 13, backgroundColor: SUBTLE_SURFACE },
   label: { color: MUTED, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
-  action: { minHeight: 40, paddingHorizontal: 14, borderRadius: 11, backgroundColor: '#E8F2ED', alignItems: 'center', justifyContent: 'center' },
+  action: { minHeight: 44, paddingHorizontal: 15, borderRadius: 11, backgroundColor: GREEN_SOFT, alignItems: 'center', justifyContent: 'center' },
   actionText: { color: GREEN, fontSize: 12, fontWeight: '800' },
-  actionDanger: { backgroundColor: '#FCE9E5' },
-  actionDangerText: { color: '#A54231' },
-  actionRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  actionDanger: { backgroundColor: DANGER_SOFT },
+  actionDangerText: { color: DANGER },
+  actionRow: { flexDirection: 'row', gap: 9, flexWrap: 'wrap' },
   chipRow: { flexDirection: 'row', gap: 7, alignItems: 'center' },
-  chip: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 18, borderWidth: 1, borderColor: '#E1E9E5', backgroundColor: '#fff' },
+  chip: { minHeight: 38, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, borderWidth: 1, borderColor: BORDER, backgroundColor: SURFACE },
   chipSelected: { backgroundColor: GREEN, borderColor: GREEN },
   chipText: { color: '#62716C', fontSize: 11, fontWeight: '700' },
-  chipTextSelected: { color: '#fff' },
+  chipTextSelected: { color: SURFACE },
   colorRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, alignItems: 'center' },
   colorSwatch: { width: 25, height: 25, borderRadius: 13, borderWidth: 2, borderColor: '#fff' },
-  colorSwatchSelected: { borderColor: '#182321' },
-  summaryRow: { flexDirection: 'row', gap: 8 },
-  summaryCard: { flex: 1, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E4EBE8', padding: 12, gap: 5 },
-  summaryAmount: { color: GREEN, fontSize: 15, fontWeight: '800' },
-  amount: { color: '#182321', fontSize: 12, fontWeight: '800' },
+  colorSwatchSelected: { borderColor: INK },
+  summaryRow: { flexDirection: 'row', gap: 9 },
+  summaryCard: { flex: 1, minWidth: 0, backgroundColor: SURFACE, borderRadius: 15, borderWidth: 1, borderColor: BORDER, padding: 13, gap: 6, shadowColor: GREEN, shadowOpacity: 0.03, shadowRadius: 7, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  summaryAmount: { color: GREEN, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  amount: { color: INK, fontSize: 12, fontWeight: '800', textAlign: 'right', fontVariant: ['tabular-nums'] },
   accountIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EFF3F1' },
-  selectedRow: { backgroundColor: '#F2F7EE' },
-  smallButton: { paddingHorizontal: 7, paddingVertical: 5 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: DIVIDER },
+  selectedRow: { backgroundColor: GREEN_SOFT },
+  smallButton: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   smallButtonText: { color: GREEN, fontSize: 10, fontWeight: '800' },
-  notice: { backgroundColor: '#EFF5E9', color: GREEN, borderRadius: 10, padding: 11, fontSize: 12, lineHeight: 17 },
-  destinationRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#EFF3F1' },
-  iconBox: { width: 38, height: 38, borderRadius: 12, backgroundColor: '#E8F2ED', alignItems: 'center', justifyContent: 'center' },
-  segmentRow: { flexDirection: 'row', backgroundColor: '#F0F4F1', padding: 3, borderRadius: 12 },
+  notice: { borderRadius: 11, padding: 12, fontSize: 12, lineHeight: 18, borderWidth: 1 },
+  noticeSuccess: { backgroundColor: GREEN_SOFT, borderColor: '#DCE9DF', color: GREEN },
+  noticeWarning: { backgroundColor: WARNING_SOFT, borderColor: '#F0DFB9', color: WARNING },
+  noticeError: { backgroundColor: DANGER_SOFT, borderColor: '#F0D8D2', color: DANGER },
+  emptyState: { color: MUTED, backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, borderRadius: 12, padding: 13, textAlign: 'center', lineHeight: 18 },
+  destinationRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: DIVIDER },
+  iconBox: { width: 40, height: 40, borderRadius: 13, backgroundColor: GREEN_SOFT, alignItems: 'center', justifyContent: 'center' },
+  segmentRow: { flexDirection: 'row', backgroundColor: SUBTLE_SURFACE, padding: 4, borderRadius: 12 },
   segment: { flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center' },
-  segmentActive: { backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 4 },
+  segmentActive: { backgroundColor: SURFACE, shadowColor: GREEN, shadowOpacity: 0.07, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   segmentText: { color: MUTED, fontSize: 11, fontWeight: '700' },
   segmentTextActive: { color: GREEN },
   fab: { width: 40, height: 40, borderRadius: 20, backgroundColor: GREEN, alignItems: 'center', justifyContent: 'center' },
-  quickCard: { backgroundColor: '#F5F8F5', padding: 11, borderRadius: 12, gap: 9 },
+  quickCard: { backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, padding: 12, borderRadius: 13, gap: 10 },
   monthStepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   stepperText: { color: GREEN, fontSize: 11, fontWeight: '800' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  calendarCell: { width: '14.2857%', minHeight: 47, padding: 3, alignItems: 'center', justifyContent: 'center' },
+  calendarCell: { width: '14.2857%', minHeight: 49, padding: 3, alignItems: 'center', justifyContent: 'center' },
   calendarHeader: { minHeight: 27, color: MUTED, fontSize: 10, fontWeight: '800' },
-  calendarDay: { borderWidth: 1, borderColor: '#EDF2EF', borderRadius: 7 },
-  calendarSelected: { borderColor: GREEN, backgroundColor: '#E8F2ED' },
-  calendarDate: { color: '#182321', fontSize: 10, fontWeight: '700' },
-  calendarIncome: { color: GREEN, fontSize: 8 },
-  calendarExpense: { color: '#A54231', fontSize: 8 },
+  calendarDay: { borderWidth: 1, borderColor: BORDER, borderRadius: 8 },
+  calendarSelected: { borderColor: GREEN, backgroundColor: GREEN_SOFT },
+  calendarDate: { color: INK, fontSize: 10, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  calendarIncome: { color: GREEN, fontSize: 8, fontVariant: ['tabular-nums'] },
+  calendarExpense: { color: DANGER, fontSize: 8, fontVariant: ['tabular-nums'] },
   chartWrap: { minHeight: 206, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   chartCenter: { position: 'absolute', alignItems: 'center', maxWidth: 120 },
-  chartTotal: { color: '#182321', fontSize: 13, fontWeight: '800', textAlign: 'center' },
+  chartTotal: { color: INK, fontSize: 13, fontWeight: '800', textAlign: 'center', fontVariant: ['tabular-nums'] },
   legendDot: { width: 11, height: 11, borderRadius: 6 },
-  progressTrack: { height: 6, backgroundColor: '#E8EEEB', borderRadius: 5, overflow: 'hidden', marginTop: 5 },
+  progressTrack: { height: 7, backgroundColor: '#E8EEEB', borderRadius: 5, overflow: 'hidden', marginTop: 6 },
   progressFill: { height: '100%', borderRadius: 5, backgroundColor: GREEN },
-  budgetRow: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#EFF3F1', gap: 5 },
-  alertText: { color: '#A54231' },
-  warnText: { color: '#895B10' },
-  textButton: { alignSelf: 'flex-end', paddingVertical: 3 },
-  textButtonText: { color: '#A54231', fontSize: 10, fontWeight: '700' },
-  settingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#EFF3F1' },
+  budgetRow: { paddingVertical: 11, borderTopWidth: 1, borderTopColor: DIVIDER, gap: 7 },
+  alertText: { color: DANGER },
+  warnText: { color: WARNING },
+  textButton: { minHeight: 36, alignSelf: 'flex-end', justifyContent: 'center', paddingHorizontal: 8 },
+  textButtonText: { color: DANGER, fontSize: 10, fontWeight: '700' },
+  settingRow: { minHeight: 56, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingVertical: 11, borderTopWidth: 1, borderTopColor: DIVIDER },
   toggleText: { color: GREEN, fontSize: 12, fontWeight: '900' },
-  ledgerRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#EFF3F1' },
+  ledgerRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: DIVIDER },
   creditText: { color: GREEN },
 });
