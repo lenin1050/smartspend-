@@ -139,9 +139,21 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [dashboardFilter, setDashboardFilter] = useState<DashboardFilter>('All');
   const [lockInput, setLockInput] = useState('');
   const [lockError, setLockError] = useState('');
+  const [quickAddAmount, setQuickAddAmount] = useState('');
+  const [quickAddType, setQuickAddType] = useState<TransactionType>('Debit');
+  const [quickAddCategory, setQuickAddCategory] = useState<string>('Food & Dining');
+  const [quickAddAccountId, setQuickAddAccountId] = useState('');
+  const [quickAddNote, setQuickAddNote] = useState('');
+  const [quickAddFeedback, setQuickAddFeedback] = useState<{ message: string; tone: 'error' | 'success' | 'warning' } | null>(null);
   const { width } = useWindowDimensions();
   const wide = width >= 760;
   const chatScrollRef = useRef<ScrollViewInstance | null>(null);
+
+  useEffect(() => {
+    if (!quickAddFeedback) return;
+    const timer = setTimeout(() => setQuickAddFeedback(null), 2400);
+    return () => clearTimeout(timer);
+  }, [quickAddFeedback]);
 
   useFocusEffect(
     useCallback(() => {
@@ -327,6 +339,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const selectedManualAccountId = data.accounts.some((account) => account.id === manualAccountId)
     ? manualAccountId
     : data.settings.defaultAccountId;
+  const selectedQuickAddAccountId = data.accounts.some((account) => account.id === quickAddAccountId)
+    ? quickAddAccountId
+    : data.settings.defaultAccountId;
 
   function parseReceiptInput(text = receiptOcrText): void {
     setBillStatus('');
@@ -389,6 +404,40 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     setManualWasteful(false);
     setManualError('');
     setBillStatus(`${manualType === 'Debit' ? 'Expense' : 'Income'} added and saved on this device.`);
+  }
+
+  function saveQuickAdd(): void {
+    const amount = Number(quickAddAmount.replace(/,/g, ''));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setQuickAddFeedback({ message: 'Enter an amount greater than ₹0.', tone: 'error' });
+      return;
+    }
+
+    const note = quickAddNote.trim();
+    const transaction = makeTransaction({
+      merchant: note || quickAddCategory,
+      amount,
+      date: todayString(),
+      category: categoryFromMerchantRules(note, data.merchantRules) ?? quickAddCategory,
+      source: 'Manual',
+      type: quickAddType,
+      accountId: selectedQuickAddAccountId,
+      tags: [],
+      isWasteful: false,
+      wastefulReason: '',
+      notes: note,
+    });
+    if (!addTransaction(transaction)) {
+      setQuickAddFeedback({ message: 'A matching entry already exists for this account, date, and amount.', tone: 'warning' });
+      return;
+    }
+
+    setQuickAddAmount('');
+    setQuickAddNote('');
+    setQuickAddFeedback({
+      message: `${quickAddType === 'Debit' ? 'Expense' : 'Income'} saved on this device.`,
+      tone: 'success',
+    });
   }
 
   const [chatInput, setChatInput] = useState('');
@@ -458,6 +507,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
 
   function renderDashboard(): React.JSX.Element {
     const filters: DashboardFilter[] = ['All', 'Wasteful', ...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)];
+    const quickAddCategories = quickAddType === 'Debit'
+      ? [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)]
+      : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)];
     const topCategoryShare = totals.total && totals.topCategory
       ? Math.round((totals.topCategory.amount / totals.total) * 100)
       : 0;
@@ -477,6 +529,96 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             <Text style={styles.heroFootText}>{totals.count} tracked expenses</Text>
             <Text style={styles.heroFootText}>{new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</Text>
           </View>
+        </View>
+
+        <View style={styles.quickAddCard}>
+          <View style={styles.quickAddHeader}>
+            <Text style={styles.quickAddTitle}>Quick add</Text>
+            <Text style={styles.quickAddSubtitle}>Log it without leaving Overview</Text>
+          </View>
+          <View style={styles.quickAddControls}>
+            <View style={styles.quickAddAmountWrap}>
+              <Text style={styles.quickAddCurrency}>₹</Text>
+              <TextInput
+                accessibilityLabel="Quick add amount in INR"
+                value={quickAddAmount}
+                onChangeText={(value) => {
+                  setQuickAddAmount(value);
+                  setQuickAddFeedback(null);
+                }}
+                placeholder="0.00"
+                keyboardType="decimal-pad"
+                placeholderTextColor="#9AA7A2"
+                style={styles.quickAddAmountInput}
+              />
+            </View>
+            <View style={styles.quickAddTypeToggle}>
+              {(['Debit', 'Credit'] as const).map((type) => (
+                <Pressable
+                  key={type}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: quickAddType === type }}
+                  onPress={() => {
+                    setQuickAddType(type);
+                    setQuickAddCategory(type === 'Debit' ? 'Food & Dining' : 'Salary');
+                    setQuickAddFeedback(null);
+                  }}
+                  style={[styles.quickAddTypeButton, quickAddType === type && styles.quickAddTypeButtonActive]}
+                >
+                  <Text style={[styles.quickAddTypeText, quickAddType === type && styles.quickAddTypeTextActive]}>
+                    {type === 'Debit' ? 'Expense' : 'Income'}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Pressable accessibilityRole="button" onPress={saveQuickAdd} style={styles.quickAddButton}>
+              <Text style={styles.quickAddButtonText}>Add</Text>
+            </Pressable>
+          </View>
+          <View style={styles.quickAddSelectorRow}>
+            <Text style={styles.quickAddLabel}>CATEGORY</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickAddChoices}>
+              {quickAddCategories.map((category) => (
+                <Pressable
+                  key={category}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: quickAddCategory === category }}
+                  onPress={() => setQuickAddCategory(category)}
+                  style={[styles.filterChip, styles.quickAddChip, quickAddCategory === category && styles.filterChipActive]}
+                >
+                  <Text style={[styles.filterText, quickAddCategory === category && styles.filterTextActive]}>{category}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+          <View style={styles.quickAddSelectorRow}>
+            <Text style={styles.quickAddLabel}>ACCOUNT</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickAddChoices}>
+              {data.accounts.map((account) => (
+                <Pressable
+                  key={account.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: selectedQuickAddAccountId === account.id }}
+                  onPress={() => setQuickAddAccountId(account.id)}
+                  style={[styles.filterChip, styles.quickAddChip, selectedQuickAddAccountId === account.id && styles.filterChipActive]}
+                >
+                  <Text style={[styles.filterText, selectedQuickAddAccountId === account.id && styles.filterTextActive]}>{account.name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+          <View style={styles.quickAddNoteWrap}>
+            <TextInput
+              accessibilityLabel="Quick add note (optional)"
+              value={quickAddNote}
+              onChangeText={setQuickAddNote}
+              placeholder="Note or description (optional)"
+              maxLength={80}
+              placeholderTextColor="#9AA7A2"
+              style={styles.quickAddNoteInput}
+            />
+          </View>
+          {quickAddFeedback ? <InlineMessage message={quickAddFeedback.message} tone={quickAddFeedback.tone} /> : null}
         </View>
 
         <View style={[styles.metricGrid, wide && styles.metricGridWide]}>
@@ -1152,6 +1294,27 @@ const styles = StyleSheet.create({
   quickAccessTopCategory: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5, borderTopWidth: 1, borderTopColor: COLORS.line, marginTop: 9, paddingTop: 7 },
   quickAccessTopLabel: { color: COLORS.muted, fontSize: 8, fontWeight: '700' },
   quickAccessTopValue: { flex: 1, color: COLORS.green, fontSize: 9, fontWeight: '700', textAlign: 'right' },
+  quickAddCard: { backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: COLORS.line, padding: 13, gap: 9 },
+  quickAddHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
+  quickAddTitle: { color: COLORS.ink, fontSize: 15, fontWeight: '800' },
+  quickAddSubtitle: { color: COLORS.muted, fontSize: 9 },
+  quickAddControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  quickAddAmountWrap: { flex: 1, minWidth: 70, height: 42, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, backgroundColor: '#FCFDFC', flexDirection: 'row', alignItems: 'center', gap: 5 },
+  quickAddCurrency: { color: COLORS.green, fontSize: 14, fontWeight: '800' },
+  quickAddAmountInput: { flex: 1, minWidth: 0, height: '100%', color: COLORS.ink, fontSize: 13, fontWeight: '700', paddingVertical: 0 },
+  quickAddTypeToggle: { flexDirection: 'row', borderRadius: 10, padding: 3, backgroundColor: '#F1F5F2' },
+  quickAddTypeButton: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 6, borderRadius: 8 },
+  quickAddTypeButtonActive: { backgroundColor: COLORS.green },
+  quickAddTypeText: { color: COLORS.muted, fontSize: 9, fontWeight: '700' },
+  quickAddTypeTextActive: { color: COLORS.surface },
+  quickAddButton: { minWidth: 48, minHeight: 42, borderRadius: 10, paddingHorizontal: 10, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
+  quickAddButtonText: { color: COLORS.green, fontSize: 11, fontWeight: '800' },
+  quickAddSelectorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  quickAddLabel: { width: 52, color: COLORS.muted, fontSize: 8, fontWeight: '800', letterSpacing: 0.4 },
+  quickAddChoices: { flexDirection: 'row', gap: 5, paddingRight: 4 },
+  quickAddChip: { paddingHorizontal: 9, paddingVertical: 6 },
+  quickAddNoteWrap: { minHeight: 38, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, justifyContent: 'center', backgroundColor: '#FCFDFC' },
+  quickAddNoteInput: { minHeight: 36, color: COLORS.ink, fontSize: 10, paddingVertical: 7 },
   twoColumnRow: { gap: 13 },
   twoColumnWide: { flexDirection: 'row', alignItems: 'stretch' },
   card: { backgroundColor: COLORS.surface, borderRadius: 18, borderWidth: 1, borderColor: COLORS.line, padding: 17 },

@@ -78,6 +78,7 @@ function sourceChecks() {
     ['WEB-E2E-013', 'Custom finance rules', 'Custom categories, tags, merchant categorization and recurring bills are persisted.', () => ['customCategories', 'customTags', 'merchantRules', 'recurringBills'].every((value) => financeTools.includes(value))],
     ['WEB-E2E-014', 'Coach prompts', 'The coach exposes week-over-week, category, budget, and savings prompts.', () => ['Compare this week with last week', 'Show my top spending categories', 'How can I save against my budgets?'].every((value) => app.includes(value))],
     ['WEB-E2E-015', 'Overview quick access', 'Overview shows one-tap Transactions and Stats cards with live daily, monthly, income, and category metrics.', () => ['Open transactions', 'Open stats', 'totals.todayExpense', 'totals.total', 'totals.income', 'totals.topCategory'].every((value) => app.includes(value))],
+    ['WEB-E2E-016', 'Overview quick add', 'Overview quick add uses shared normalized manual transactions, supports categories/accounts and clears fields after success.', () => ['Quick add amount in INR', 'Expense', 'Income', 'quickAddCategories', 'selectedQuickAddAccountId', 'quickAddNote', 'source: \'Manual\'', 'addTransaction(transaction)', 'setQuickAddAmount(\'\')', 'setQuickAddNote(\'\')'].every((value) => app.includes(value))],
   ];
   return checks.map(([id, module, expected, check]) => ({
     id,
