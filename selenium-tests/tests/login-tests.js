@@ -64,7 +64,7 @@ function sourceChecks() {
   const financeData = fs.readFileSync(path.join(root, 'src/services/financeData.ts'), 'utf8');
   const checks = [
     ['WEB-E2E-001', 'Overview dashboard', 'Dashboard renders monthly total and recent transaction summary.', () => /TOTAL SPENT THIS MONTH/.test(app) && /Recent transactions/.test(app)],
-    ['WEB-E2E-002', 'Navigation', 'All four top-level app sections are wired to Expo Router navigation.', () => ['Overview', 'SMS Tracker', 'Bills & Entry', 'AI Coach'].every((name) => app.includes(name))],
+    ['WEB-E2E-002', 'Navigation', 'Primary navigation exposes Overview, Transactions, Stats, SMS, Bills, AI Coach, and More.', () => ['Overview', 'Transactions', 'Stats', 'SMS Tracker', 'Bills & Entry', 'AI Coach', 'More'].every((name) => app.includes(name)) && ["href: '/(tabs)/transactions'", "href: '/(tabs)/stats'"].every((href) => app.includes(href))],
     ['WEB-E2E-003', 'SMS Tracker', 'SMS paste form and parse action are present.', () => /Paste one or more bank transaction SMS messages/.test(app) && /Parse & Track SMS/.test(app)],
     ['WEB-E2E-004', 'Bills & Entry', 'On-device receipt text parsing and amount validation are present.', () => /parseReceiptInput/.test(app) && /No receipt total or line items/.test(service)],
     ['WEB-E2E-005', 'AI Coach', 'Local coach exposes forecast, Naive Bayes, and anomaly insights.', () => /Linear-regression month-end estimate/.test(service) && /Naive Bayes category leaders/.test(service) && /Z > 2/.test(service)],
@@ -77,6 +77,7 @@ function sourceChecks() {
     ['WEB-E2E-012', 'Backup & settings', 'Users can export/import backups, enable passcode lock, and configure local reminders.', () => ['Export JSON', 'Export CSV', 'Import JSON backup', 'passcodeEnabled', 'dailyReminderEnabled', 'Reset all local data'].every((value) => financeTools.includes(value))],
     ['WEB-E2E-013', 'Custom finance rules', 'Custom categories, tags, merchant categorization and recurring bills are persisted.', () => ['customCategories', 'customTags', 'merchantRules', 'recurringBills'].every((value) => financeTools.includes(value))],
     ['WEB-E2E-014', 'Coach prompts', 'The coach exposes week-over-week, category, budget, and savings prompts.', () => ['Compare this week with last week', 'Show my top spending categories', 'How can I save against my budgets?'].every((value) => app.includes(value))],
+    ['WEB-E2E-015', 'Overview quick access', 'Overview shows one-tap Transactions and Stats cards with live daily, monthly, income, and category metrics.', () => ['Open transactions', 'Open stats', 'totals.todayExpense', 'totals.total', 'totals.income', 'totals.topCategory'].every((value) => app.includes(value))],
   ];
   return checks.map(([id, module, expected, check]) => ({
     id,

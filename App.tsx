@@ -40,7 +40,7 @@ import {
 } from './src/types';
 
 type TabKey = 'dashboard' | 'sms' | 'bills' | 'coach' | FinanceToolScreen;
-type TabHref = '/(tabs)/dashboard' | '/(tabs)/sms' | '/(tabs)/bills' | '/(tabs)/coach' | '/(tabs)/more';
+type TabHref = `/(tabs)/${TabKey}`;
 type DashboardFilter = string;
 
 const COLORS = {
@@ -93,6 +93,8 @@ Grand Total ₹1,260.00`;
 
 const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: keyof typeof MaterialCommunityIcons.glyphMap; href: TabHref }> = [
   { key: 'dashboard', label: 'Overview', icon: 'view-dashboard-outline', href: '/(tabs)/dashboard' },
+  { key: 'transactions', label: 'Transactions', icon: 'format-list-bulleted', href: '/(tabs)/transactions' },
+  { key: 'stats', label: 'Stats', icon: 'chart-donut', href: '/(tabs)/stats' },
   { key: 'sms', label: 'SMS Tracker', icon: 'message-text-outline', href: '/(tabs)/sms' },
   { key: 'bills', label: 'Bills & Entry', icon: 'receipt-text-outline', href: '/(tabs)/bills' },
   { key: 'coach', label: 'AI Coach', icon: 'star-outline', href: '/(tabs)/coach' },
@@ -156,9 +158,14 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }, [activeTab, data.chatHistory]);
 
   const totals = useMemo(() => {
-    const currentMonth = todayString().slice(0, 7);
-    const debits = data.transactions.filter((item) => item.type === 'Debit' && item.date.slice(0, 7) === currentMonth);
+    const today = todayString();
+    const currentMonth = today.slice(0, 7);
+    const monthTransactions = data.transactions.filter((item) => item.date.slice(0, 7) === currentMonth);
+    const debits = monthTransactions.filter((item) => item.type === 'Debit');
+    const credits = monthTransactions.filter((item) => item.type === 'Credit');
     const total = debits.reduce((sum, item) => sum + item.amount, 0);
+    const income = credits.reduce((sum, item) => sum + item.amount, 0);
+    const todayExpense = debits.filter((item) => item.date === today).reduce((sum, item) => sum + item.amount, 0);
     const wasteful = debits.filter((item) => item.isWasteful).reduce((sum, item) => sum + item.amount, 0);
     const essential = Math.max(0, total - wasteful);
     const categories = [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)];
@@ -168,8 +175,8 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         .filter((item) => item.category === category)
         .reduce((sum, item) => sum + item.amount, 0),
     }));
-    const topCategory = [...byCategory].sort((a, b) => b.amount - a.amount)[0];
-    return { total, wasteful, essential, byCategory, topCategory, count: debits.length };
+    const topCategory = [...byCategory].filter((item) => item.amount > 0).sort((a, b) => b.amount - a.amount)[0];
+    return { total, income, todayExpense, wasteful, essential, byCategory, topCategory, count: debits.length };
   }, [data.transactions, data.customCategories]);
 
   const visibleTransactions = useMemo(() => {
@@ -451,6 +458,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
 
   function renderDashboard(): React.JSX.Element {
     const filters: DashboardFilter[] = ['All', 'Wasteful', ...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)];
+    const topCategoryShare = totals.total && totals.topCategory
+      ? Math.round((totals.topCategory.amount / totals.total) * 100)
+      : 0;
     return (
       <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.widePageContent]} showsVerticalScrollIndicator={false}>
         {renderPageTitle('Your money, at a glance', 'A clearer picture of this month’s spending.')}
@@ -479,6 +489,71 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             tone="blue"
             detail={totals.topCategory?.amount ? totals.topCategory.category : 'No activity yet'}
           />
+        </View>
+
+        <View>
+          <View style={styles.quickAccessHeading}>
+            <Text style={styles.quickAccessTitle}>Your activity</Text>
+            <Text style={styles.quickAccessSubtitle}>Live snapshots · Tap to explore</Text>
+          </View>
+          <View style={[styles.quickAccessGrid, wide && styles.quickAccessGridWide]}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open transactions"
+              onPress={() => router.navigate('/(tabs)/transactions')}
+              style={styles.quickAccessCard}
+            >
+              <View style={styles.quickAccessCardHeader}>
+                <View style={[styles.quickAccessIcon, styles.quickAccessIconGreen]}>
+                  <MaterialCommunityIcons name="format-list-bulleted" size={18} color={COLORS.green} />
+                </View>
+                <Text style={styles.quickAccessCardTitle}>Transactions</Text>
+                <MaterialCommunityIcons name="arrow-top-right" size={16} color={COLORS.muted} />
+              </View>
+              <Text style={styles.quickAccessCaption}>Daily · Calendar · Monthly</Text>
+              <View style={styles.quickAccessMetricRow}>
+                <View style={styles.quickAccessMetric}>
+                  <Text style={styles.quickAccessMetricLabel}>TODAY</Text>
+                  <Text style={styles.quickAccessMetricValue}>{formatInr(totals.todayExpense)}</Text>
+                </View>
+                <View style={styles.quickAccessMetric}>
+                  <Text style={styles.quickAccessMetricLabel}>THIS MONTH</Text>
+                  <Text style={styles.quickAccessMetricValue}>{formatInr(totals.total)}</Text>
+                </View>
+              </View>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open stats"
+              onPress={() => router.navigate('/(tabs)/stats')}
+              style={styles.quickAccessCard}
+            >
+              <View style={styles.quickAccessCardHeader}>
+                <View style={[styles.quickAccessIcon, styles.quickAccessIconBlue]}>
+                  <MaterialCommunityIcons name="chart-donut" size={18} color={COLORS.blueInk} />
+                </View>
+                <Text style={styles.quickAccessCardTitle}>Stats</Text>
+                <MaterialCommunityIcons name="arrow-top-right" size={16} color={COLORS.muted} />
+              </View>
+              <Text style={styles.quickAccessCaption}>Monthly income, expenses & category shares</Text>
+              <View style={styles.quickAccessMetricRow}>
+                <View style={styles.quickAccessMetric}>
+                  <Text style={styles.quickAccessMetricLabel}>INCOME</Text>
+                  <Text style={styles.quickAccessMetricValue}>{formatInr(totals.income)}</Text>
+                </View>
+                <View style={styles.quickAccessMetric}>
+                  <Text style={styles.quickAccessMetricLabel}>EXPENSES</Text>
+                  <Text style={styles.quickAccessMetricValue}>{formatInr(totals.total)}</Text>
+                </View>
+              </View>
+              <View style={styles.quickAccessTopCategory}>
+                <Text style={styles.quickAccessTopLabel}>TOP · {topCategoryShare}%</Text>
+                <Text numberOfLines={1} style={styles.quickAccessTopValue}>
+                  {totals.topCategory ? `${totals.topCategory.category} · ${formatInr(totals.topCategory.amount)}` : 'No activity yet'}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
         </View>
 
         <View style={[styles.twoColumnRow, wide && styles.twoColumnWide]}>
@@ -893,13 +968,13 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         <View style={[styles.bottomNav, wide && styles.bottomNavWide]}>
           {NAV_ITEMS.map((item) => {
             const selected = activeTab === item.key
-              || (item.key === 'more' && !['dashboard', 'sms', 'bills', 'coach'].includes(activeTab));
+              || (item.key === 'more' && !NAV_ITEMS.some((navItem) => navItem.key === activeTab));
             return (
-              <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected }} onPress={() => router.navigate(item.href)} style={styles.navItem}>
+              <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label} accessibilityState={{ selected }} onPress={() => router.navigate(item.href)} style={styles.navItem}>
                 <View style={[styles.navIconWrap, selected && styles.navIconSelected]}>
                   <MaterialCommunityIcons name={item.icon} size={20} color={selected ? COLORS.green : COLORS.muted} />
                 </View>
-                <Text style={[styles.navLabel, selected && styles.navLabelSelected]}>{item.label}</Text>
+                <Text numberOfLines={1} style={[styles.navLabel, selected && styles.navLabelSelected]}>{item.label}</Text>
               </Pressable>
             );
           })}
@@ -1058,6 +1133,25 @@ const styles = StyleSheet.create({
   metricLabel: { color: COLORS.muted, fontSize: 10, lineHeight: 14, fontWeight: '600', minHeight: 27 },
   metricAmount: { color: COLORS.ink, fontSize: 16, fontWeight: '800', marginTop: 3 },
   metricDetail: { color: COLORS.muted, fontSize: 10, marginTop: 4, minHeight: 14 },
+  quickAccessHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 9 },
+  quickAccessTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '700' },
+  quickAccessSubtitle: { color: COLORS.muted, fontSize: 9 },
+  quickAccessGrid: { flexDirection: 'row', gap: 9 },
+  quickAccessGridWide: { gap: 13 },
+  quickAccessCard: { flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: COLORS.line, padding: 12 },
+  quickAccessCardHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  quickAccessIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  quickAccessIconGreen: { backgroundColor: COLORS.greenSoft },
+  quickAccessIconBlue: { backgroundColor: COLORS.blueSoft },
+  quickAccessCardTitle: { flex: 1, minWidth: 0, color: COLORS.ink, fontSize: 13, fontWeight: '700' },
+  quickAccessCaption: { minHeight: 27, color: COLORS.muted, fontSize: 9, lineHeight: 13, marginTop: 6 },
+  quickAccessMetricRow: { flexDirection: 'row', gap: 6, marginTop: 10 },
+  quickAccessMetric: { flex: 1, minWidth: 0 },
+  quickAccessMetricLabel: { color: COLORS.muted, fontSize: 8, fontWeight: '700', letterSpacing: 0.3 },
+  quickAccessMetricValue: { color: COLORS.ink, fontSize: 12, fontWeight: '800', marginTop: 3 },
+  quickAccessTopCategory: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5, borderTopWidth: 1, borderTopColor: COLORS.line, marginTop: 9, paddingTop: 7 },
+  quickAccessTopLabel: { color: COLORS.muted, fontSize: 8, fontWeight: '700' },
+  quickAccessTopValue: { flex: 1, color: COLORS.green, fontSize: 9, fontWeight: '700', textAlign: 'right' },
   twoColumnRow: { gap: 13 },
   twoColumnWide: { flexDirection: 'row', alignItems: 'stretch' },
   card: { backgroundColor: COLORS.surface, borderRadius: 18, borderWidth: 1, borderColor: COLORS.line, padding: 17 },
@@ -1219,6 +1313,6 @@ const styles = StyleSheet.create({
   navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, height: '100%' },
   navIconWrap: { width: 36, height: 30, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   navIconSelected: { backgroundColor: '#EAF3E1' },
-  navLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '600' },
+  navLabel: { color: COLORS.muted, fontSize: 8, fontWeight: '600' },
   navLabelSelected: { color: COLORS.green, fontWeight: '800' },
 });
