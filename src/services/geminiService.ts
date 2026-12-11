@@ -1,10 +1,14 @@
 import {
+  AppData,
+  BudgetCap,
   Category,
   ParsedSms,
   ReceiptBill,
   ReceiptItem,
   Transaction,
+  DEFAULT_ACCOUNT_ID,
 } from '../types';
+import { categoryFromMerchantRules } from './financeData';
 import {
   detectSpendingAnomalies,
   forecastMonthEndSpending,
@@ -100,15 +104,21 @@ function parsedSmsFallback(text: string): ParsedSms {
   };
 }
 
-export async function parseSmsMessages(messages: string[]): Promise<ParsedSms[]> {
-  return messages.map(parsedSmsFallback);
+export async function parseSmsMessages(messages: string[], merchantRules: AppData['merchantRules'] = []): Promise<ParsedSms[]> {
+  return messages.map((message) => {
+    const parsed = parsedSmsFallback(message);
+    const category = categoryFromMerchantRules(message, merchantRules);
+    return category ? { ...parsed, category } : parsed;
+  });
 }
 
-export function createSmsTransaction(parsed: ParsedSms): Transaction {
+export function createSmsTransaction(parsed: ParsedSms, accountId = DEFAULT_ACCOUNT_ID): Transaction {
   return {
     id: makeId(),
     ...parsed,
     source: 'SMS',
+    accountId,
+    tags: [],
     notes: '',
   };
 }
@@ -120,7 +130,7 @@ const SAMPLE_ITEMS: ReceiptItem[] = [
   { name: 'Reusable coffee cup', amount: 450, group: 'Non-Food / Other', isWasteful: true, wastefulReason: 'A discretionary purchase; check whether you already own one.' },
 ];
 
-export function createSampleReceipt(): ReceiptBill {
+export function createSampleReceipt(accountId = DEFAULT_ACCOUNT_ID): ReceiptBill {
   const items = SAMPLE_ITEMS.map((item) => ({ ...item }));
   const foodSubtotal = items.filter((item) => item.group === 'Food').reduce((sum, item) => sum + item.amount, 0);
   const nonFoodSubtotal = items.filter((item) => item.group !== 'Food').reduce((sum, item) => sum + item.amount, 0);
@@ -128,6 +138,7 @@ export function createSampleReceipt(): ReceiptBill {
     id: makeId(),
     merchant: SAMPLE_RECEIPT_MERCHANT,
     date: today(),
+    accountId,
     items,
     foodSubtotal,
     nonFoodSubtotal,
@@ -136,7 +147,7 @@ export function createSampleReceipt(): ReceiptBill {
   };
 }
 
-export function parseReceiptText(receiptText: string): ReceiptBill {
+export function parseReceiptText(receiptText: string, accountId = DEFAULT_ACCOUNT_ID): ReceiptBill {
   const parsed = parseReceiptOcrText(receiptText);
   if (!parsed.total || !parsed.items.length) {
     throw new Error('No receipt total or line items were detected. Check the pasted OCR text and try again.');
@@ -156,6 +167,7 @@ export function parseReceiptText(receiptText: string): ReceiptBill {
     id: makeId(),
     merchant: parsed.merchant,
     date: parsed.date,
+    accountId,
     items,
     foodSubtotal,
     nonFoodSubtotal,
@@ -167,11 +179,12 @@ export function parseReceiptText(receiptText: string): ReceiptBill {
 export async function answerFinanceQuestion(
   question: string,
   transactions: Transaction[],
+  budgets: BudgetCap[] = [],
 ): Promise<{ answer: string }> {
-  return { answer: localFinanceAnswer(question, transactions) };
+  return { answer: localFinanceAnswer(question, transactions, budgets) };
 }
 
-export function localFinanceAnswer(question: string, transactions: Transaction[]): string {
+export function localFinanceAnswer(question: string, transactions: Transaction[], budgets: BudgetCap[] = []): string {
   const debit = transactions.filter((item) => item.type === 'Debit');
   const spent = debit.reduce((sum, item) => sum + item.amount, 0);
   const food = debit
@@ -180,6 +193,21 @@ export function localFinanceAnswer(question: string, transactions: Transaction[]
   const wasteful = debit.filter((item) => item.isWasteful);
   const wastefulTotal = wasteful.reduce((sum, item) => sum + item.amount, 0);
   const value = question.toLowerCase();
+  const todayDate = new Date();
+  const todayKey = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`;
+  const todayMidnight = new Date(`${todayKey}T00:00:00`).getTime();
+  const currentWeekStart = todayMidnight - 6 * 24 * 60 * 60 * 1000;
+  const previousWeekStart = currentWeekStart - 7 * 24 * 60 * 60 * 1000;
+  const currentWeekSpend = debit.reduce((sum, item) => {
+    const time = new Date(`${item.date.slice(0, 10)}T00:00:00`).getTime();
+    return time >= currentWeekStart && time <= todayMidnight ? sum + item.amount : sum;
+  }, 0);
+  const previousWeekSpend = debit.reduce((sum, item) => {
+    const time = new Date(`${item.date.slice(0, 10)}T00:00:00`).getTime();
+    return time >= previousWeekStart && time < currentWeekStart ? sum + item.amount : sum;
+  }, 0);
+  const monthKey = todayKey.slice(0, 7);
+  const activeBudgets = budgets.filter((budget) => budget.month === monthKey);
   const forecast = forecastMonthEndSpending(transactions);
   const predictedCategories = new Map<string, number>();
   for (const transaction of debit) {
@@ -202,7 +230,26 @@ export function localFinanceAnswer(question: string, transactions: Transaction[]
   ].join('\n');
   let answer: string;
 
-  if (/food|dining|eat|grocer/.test(value)) {
+  if (/week|week-over-week|compare.*(week|period)/.test(value)) {
+    const change = previousWeekSpend > 0
+      ? `${Math.abs(Math.round(((currentWeekSpend - previousWeekSpend) / previousWeekSpend) * 100))}% ${currentWeekSpend > previousWeekSpend ? 'higher' : 'lower'}`
+      : 'not comparable because there is no spending in the previous 7-day period';
+    answer = `You spent ${formatInr(currentWeekSpend)} in the last 7 days and ${formatInr(previousWeekSpend)} in the 7 days before that; spending is ${change}.`;
+  } else if (/budget|save.*(limit|cap)|cap/.test(value)) {
+    if (!activeBudgets.length) {
+      answer = 'You have no budget caps for this month yet. Add a total or category cap in Budgets & rules, then I can point out where a small reduction would help most.';
+    } else {
+      const progress = activeBudgets.map((budget) => {
+        const spentThisBudget = debit
+          .filter((item) => item.date.slice(0, 7) === monthKey && (!budget.category || item.category === budget.category))
+          .reduce((sum, item) => sum + item.amount, 0);
+        const label = budget.category ?? 'All categories';
+        const remaining = budget.amount - spentThisBudget;
+        return `${label}: ${formatInr(spentThisBudget)} of ${formatInr(budget.amount)}${remaining < 0 ? ` (${formatInr(Math.abs(remaining))} over)` : ` (${formatInr(remaining)} left)`}`;
+      });
+      answer = `Budget check for ${monthKey}: ${progress.join('; ')}. Focus reductions on categories closest to or above their cap.`;
+    }
+  } else if (/food|dining|eat|grocer/.test(value)) {
     answer = `You spent ${formatInr(food)} on food and groceries across ${debit.filter((item) => item.category === 'Food & Dining' || item.category === 'Groceries').length} transactions. Total tracked spending is ${formatInr(spent)}.`;
   } else if (/wast|avoid|cut|save|20%|reduce/.test(value)) {
     const target = Math.round(spent * 0.2);
@@ -211,11 +258,11 @@ export function localFinanceAnswer(question: string, transactions: Transaction[]
       ? `${formatInr(wastefulTotal)} is flagged as potentially avoidable across ${wasteful.length} transactions${names ? ` (${names})` : ''}. A 20% reduction in tracked spending would save about ${formatInr(target)}; start by setting a weekly delivery and shopping limit.`
       : `No transactions are currently flagged as avoidable. A 20% reduction in tracked spending would save about ${formatInr(target)}; try setting weekly limits for dining and discretionary shopping.`;
   } else if (/top|category|where.*spend|breakdown/.test(value)) {
-    const totals = new Map<Category, number>();
+    const totals = new Map<string, number>();
     for (const item of debit) totals.set(item.category, (totals.get(item.category) ?? 0) + item.amount);
-    const top = [...totals.entries()].sort((a, b) => b[1] - a[1])[0];
-    answer = top
-      ? `${top[0]} is your top spending category at ${formatInr(top[1])}. Total tracked spending is ${formatInr(spent)}.`
+    const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+    answer = top.length
+      ? `Your top spending categories are ${top.map(([category, amount]) => `${category} (${formatInr(amount)})`).join(', ')}. Total tracked spending is ${formatInr(spent)}.`
       : 'There are no tracked expenses yet. Add transactions or load the demo data to get a useful spending breakdown.';
   } else if (/month|summary|forecast|anomal|unusual|z-score/.test(value)) {
     answer = `You have tracked ${formatInr(forecast.spentToDate)} in debits this month across ${debit.length} transactions. The regression estimate is ${formatInr(forecast.predictedMonthEnd)} by month end.`;

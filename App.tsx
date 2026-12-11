@@ -2,6 +2,7 @@ import { StatusBar } from 'expo-status-bar';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Crypto from 'expo-crypto';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -18,6 +19,7 @@ import {
 } from 'react-native';
 import { createDemoData } from './src/data/demoData';
 import { useAppData } from './src/context/AppDataContext';
+import { FinanceTools, FinanceToolScreen, FinanceToolTarget } from './src/components/FinanceTools';
 import {
   answerFinanceQuestion,
   createSmsTransaction,
@@ -26,19 +28,20 @@ import {
   parseSmsMessages,
   parseReceiptText,
 } from './src/services/geminiService';
-import { EMPTY_APP_DATA } from './src/services/storage';
+import { accountForSms, categoryFromMerchantRules, createEmptyAppData, findDuplicateTransaction } from './src/services/financeData';
 import {
   AppData,
   CATEGORIES,
-  Category,
   ChatMessage,
+  INCOME_CATEGORIES,
   ReceiptBill,
   Transaction,
+  TransactionType,
 } from './src/types';
 
-type TabKey = 'dashboard' | 'sms' | 'bills' | 'coach';
-type TabHref = '/(tabs)/dashboard' | '/(tabs)/sms' | '/(tabs)/bills' | '/(tabs)/coach';
-type DashboardFilter = 'All' | 'Wasteful' | Category;
+type TabKey = 'dashboard' | 'sms' | 'bills' | 'coach' | FinanceToolScreen;
+type TabHref = '/(tabs)/dashboard' | '/(tabs)/sms' | '/(tabs)/bills' | '/(tabs)/coach' | '/(tabs)/more';
+type DashboardFilter = string;
 
 const COLORS = {
   background: '#F3F6F8',
@@ -73,10 +76,11 @@ const SAMPLE_SMS = [
 ];
 
 const QUICK_PROMPTS = [
-  'How much did I spend on food?',
+  'Compare this week with last week',
+  'Show my top spending categories',
+  'How can I save against my budgets?',
   'Where am I wasting money?',
   'Give me a month-end summary',
-  'How can I cut 20% next month?',
 ];
 
 const SAMPLE_RECEIPT_OCR = `The Corner Cafe
@@ -92,6 +96,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: keyof typeof Material
   { key: 'sms', label: 'SMS Tracker', icon: 'message-text-outline', href: '/(tabs)/sms' },
   { key: 'bills', label: 'Bills & Entry', icon: 'receipt-text-outline', href: '/(tabs)/bills' },
   { key: 'coach', label: 'AI Coach', icon: 'star-outline', href: '/(tabs)/coach' },
+  { key: 'more', label: 'More', icon: 'dots-horizontal-circle-outline', href: '/(tabs)/more' },
 ];
 
 function todayString(): string {
@@ -119,6 +124,8 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const {
     data,
     hydrated,
+    passcodeUnlocked,
+    unlockApp,
     storageMessage,
     updateData: applyData,
     smsSyncing,
@@ -128,6 +135,8 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   } = useAppData();
   const router = useRouter();
   const [dashboardFilter, setDashboardFilter] = useState<DashboardFilter>('All');
+  const [lockInput, setLockInput] = useState('');
+  const [lockError, setLockError] = useState('');
   const { width } = useWindowDimensions();
   const wide = width >= 760;
   const chatScrollRef = useRef<ScrollViewInstance | null>(null);
@@ -152,7 +161,8 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     const total = debits.reduce((sum, item) => sum + item.amount, 0);
     const wasteful = debits.filter((item) => item.isWasteful).reduce((sum, item) => sum + item.amount, 0);
     const essential = Math.max(0, total - wasteful);
-    const byCategory = CATEGORIES.map((category) => ({
+    const categories = [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)];
+    const byCategory = categories.map((category) => ({
       category,
       amount: debits
         .filter((item) => item.category === category)
@@ -160,7 +170,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     }));
     const topCategory = [...byCategory].sort((a, b) => b.amount - a.amount)[0];
     return { total, wasteful, essential, byCategory, topCategory, count: debits.length };
-  }, [data.transactions]);
+  }, [data.transactions, data.customCategories]);
 
   const visibleTransactions = useMemo(() => {
     return [...data.transactions]
@@ -176,38 +186,78 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     applyData(updater);
   }
 
+  function navigateFinanceTool(target: FinanceToolTarget): void {
+    router.navigate(`/(tabs)/${target}` as TabHref);
+  }
+
+  async function attemptUnlock(): Promise<void> {
+    try {
+      const digest = await Crypto.digestStringAsync(
+        Crypto.CryptoDigestAlgorithm.SHA256,
+        `${data.settings.passcodeSalt}:${lockInput}`,
+      );
+      if (digest !== data.settings.passcodeHash) {
+        setLockError('That passcode did not match.');
+        return;
+      }
+      unlockApp();
+      setLockInput('');
+      setLockError('');
+    } catch (error) {
+      setLockError(`Could not verify passcode: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   function loadDemo(): void {
     const demo = createDemoData();
-    updateData((current) => ({ ...current, transactions: demo.transactions, receipts: demo.receipts }));
+    updateData((current) => ({
+      ...current,
+      accounts: [...current.accounts, ...demo.accounts.filter((account) => !current.accounts.some((item) => item.id === account.id))],
+      transactions: demo.transactions,
+      receipts: demo.receipts,
+    }));
     setDashboardFilter('All');
   }
 
   function clearAll(): void {
-    updateData(() => ({ ...EMPTY_APP_DATA }));
+    updateData(createEmptyAppData);
     setDashboardFilter('All');
   }
 
-  function addTransaction(transaction: Transaction): void {
+  function addTransaction(transaction: Transaction): boolean {
+    const duplicate = findDuplicateTransaction(data.transactions, transaction);
+    if (duplicate) {
+      setBillStatus('A matching transaction already exists for this account, date, and amount.');
+      return false;
+    }
     updateData((current) => ({ ...current, transactions: [transaction, ...current.transactions] }));
+    return true;
   }
 
   function addReceipt(receipt: ReceiptBill, fallbackNotice = ''): void {
     const wastefulItems = receipt.items.filter((item) => item.isWasteful);
-    const category: Category = /market|grocery|mart|basket/i.test(receipt.merchant)
+    const category = categoryFromMerchantRules(receipt.merchant, data.merchantRules)
+      ?? (/market|grocery|mart|basket/i.test(receipt.merchant)
       ? 'Groceries'
-      : 'Food & Dining';
+      : 'Food & Dining');
     const transaction = makeTransaction({
       merchant: receipt.merchant,
       amount: receipt.total,
       date: receipt.date,
       category,
       source: 'Bill Scan',
+      accountId: receipt.accountId,
+      tags: [],
       isWasteful: wastefulItems.length > 0,
       wastefulReason: wastefulItems.length
         ? `${wastefulItems.length} receipt item${wastefulItems.length > 1 ? 's are' : ' is'} flagged for review.`
         : '',
       notes: `${receipt.items.length} receipt line items`,
     });
+    if (findDuplicateTransaction(data.transactions, transaction)) {
+      setBillStatus(`${receipt.merchant} looks like a duplicate receipt entry and was not added again.`);
+      return;
+    }
     updateData((current) => ({
       ...current,
       receipts: [receipt, ...current.receipts],
@@ -231,12 +281,20 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     setSmsError('');
     setSmsStatus('');
     try {
-      const parsed = await parseSmsMessages(messages);
-      const transactions = parsed
-        .filter((item) => item.amount > 0)
-        .map(createSmsTransaction);
+      const parsed = await parseSmsMessages(messages, data.merchantRules);
+      const candidates = parsed.flatMap((item, index) => item.amount > 0
+        ? [createSmsTransaction(item, accountForSms(data, messages[index]))]
+        : []);
+      const seen = [...data.transactions];
+      const transactions = candidates.filter((transaction) => {
+        if (findDuplicateTransaction(seen, transaction)) return false;
+        seen.push(transaction);
+        return true;
+      });
       if (!transactions.length) {
-        setSmsError('No transaction amount was found. Try a message containing an amount such as Rs. 500.00.');
+        setSmsError(candidates.length
+          ? 'Those transactions are already in your ledger.'
+          : 'No transaction amount was found. Try a message containing an amount such as Rs. 500.00.');
         return;
       }
       updateData((current) => ({ ...current, transactions: [...transactions, ...current.transactions] }));
@@ -252,10 +310,16 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [manualTitle, setManualTitle] = useState('');
   const [manualAmount, setManualAmount] = useState('');
   const [manualDate, setManualDate] = useState(todayString());
-  const [manualCategory, setManualCategory] = useState<Category>('Food & Dining');
+  const [manualCategory, setManualCategory] = useState<string>('Food & Dining');
+  const [manualAccountId, setManualAccountId] = useState('');
+  const [manualType, setManualType] = useState<TransactionType>('Debit');
+  const [manualTags, setManualTags] = useState<string[]>([]);
   const [manualNotes, setManualNotes] = useState('');
   const [manualWasteful, setManualWasteful] = useState(false);
   const [manualError, setManualError] = useState('');
+  const selectedManualAccountId = data.accounts.some((account) => account.id === manualAccountId)
+    ? manualAccountId
+    : data.settings.defaultAccountId;
 
   function parseReceiptInput(text = receiptOcrText): void {
     setBillStatus('');
@@ -264,7 +328,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         setBillStatus('Paste receipt OCR text to extract the merchant, date, total, and line items.');
         return;
       }
-      const receipt = parseReceiptText(text);
+      const receipt = parseReceiptText(text, selectedManualAccountId);
       addReceipt(receipt, 'Receipt text parsed on-device. Review the extracted items before relying on them.');
     } catch (error) {
       setBillStatus(`Could not parse receipt text: ${error instanceof Error ? error.message : String(error)}`);
@@ -297,22 +361,27 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       setManualError('Use a date in YYYY-MM-DD format.');
       return;
     }
-    addTransaction(makeTransaction({
+    const saved = addTransaction(makeTransaction({
       merchant: manualTitle.trim(),
       amount,
       date: manualDate,
-      category: manualCategory,
+      category: categoryFromMerchantRules(manualTitle, data.merchantRules) ?? manualCategory,
       source: 'Manual',
-      isWasteful: manualWasteful,
-      wastefulReason: manualWasteful ? 'Marked as avoidable during manual entry.' : '',
+      type: manualType,
+      accountId: selectedManualAccountId,
+      tags: manualTags,
+      isWasteful: manualType === 'Debit' && manualWasteful,
+      wastefulReason: manualType === 'Debit' && manualWasteful ? 'Marked as avoidable during manual entry.' : '',
       notes: manualNotes.trim(),
     }));
+    if (!saved) return;
     setManualTitle('');
     setManualAmount('');
     setManualNotes('');
+    setManualTags([]);
     setManualWasteful(false);
     setManualError('');
-    setBillStatus('Expense added and saved on this device.');
+    setBillStatus(`${manualType === 'Debit' ? 'Expense' : 'Income'} added and saved on this device.`);
   }
 
   const [chatInput, setChatInput] = useState('');
@@ -326,7 +395,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     updateData((current) => ({ ...current, chatHistory: [...current.chatHistory, userMessage] }));
     setChatBusy(true);
     try {
-      const result = await answerFinanceQuestion(question, data.transactions);
+      const result = await answerFinanceQuestion(question, data.transactions, data.budgets);
       const answer = newMessage('assistant', result.answer);
       updateData((current) => ({ ...current, chatHistory: [...current.chatHistory, answer] }));
     } finally {
@@ -381,7 +450,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }
 
   function renderDashboard(): React.JSX.Element {
-    const filters: DashboardFilter[] = ['All', 'Wasteful', ...CATEGORIES];
+    const filters: DashboardFilter[] = ['All', 'Wasteful', ...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)];
     return (
       <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.widePageContent]} showsVerticalScrollIndicator={false}>
         {renderPageTitle('Your money, at a glance', 'A clearer picture of this month’s spending.')}
@@ -617,7 +686,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
 
           <View style={[styles.card, styles.manualCard, wide && styles.billColumn]}>
             <View style={styles.cardAccentIcon}><MaterialCommunityIcons name="pencil-outline" size={22} color={COLORS.green} /></View>
-            <SectionHeading title="Manual expense" subtitle="Add a purchase, bill, or cash expense." />
+            <SectionHeading title="Manual entry" subtitle="Add an expense or income to a specific account." />
             <Text style={styles.fieldLabel}>TITLE / MERCHANT</Text>
             <TextInput value={manualTitle} onChangeText={setManualTitle} placeholder="e.g. Monthly electricity bill" placeholderTextColor="#9AA7A2" style={styles.input} />
             <View style={styles.formRow}>
@@ -630,17 +699,53 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 <TextInput value={manualDate} onChangeText={setManualDate} placeholder="YYYY-MM-DD" placeholderTextColor="#9AA7A2" style={styles.input} />
               </View>
             </View>
+            <Text style={styles.fieldLabel}>TYPE</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
+              {(['Debit', 'Credit'] as const).map((type) => (
+                <Pressable key={type} onPress={() => {
+                  setManualType(type);
+                  setManualCategory(type === 'Debit' ? 'Food & Dining' : 'Salary');
+                }} style={[styles.filterChip, manualType === type && styles.filterChipActive]}>
+                  <Text style={[styles.filterText, manualType === type && styles.filterTextActive]}>{type === 'Debit' ? 'Expense' : 'Income'}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
             <Text style={styles.fieldLabel}>CATEGORY</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
-              {CATEGORIES.map((category) => (
+              {(manualType === 'Debit'
+                ? [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)]
+                : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)]).map((category) => (
                 <Pressable key={category} onPress={() => setManualCategory(category)} style={[styles.filterChip, manualCategory === category && styles.filterChipActive]}>
                   <Text style={[styles.filterText, manualCategory === category && styles.filterTextActive]}>{category}</Text>
                 </Pressable>
               ))}
             </ScrollView>
+            <Text style={styles.fieldLabel}>ACCOUNT</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
+              {data.accounts.map((account) => (
+                <Pressable key={account.id} onPress={() => setManualAccountId(account.id)} style={[styles.filterChip, selectedManualAccountId === account.id && styles.filterChipActive]}>
+                  <Text style={[styles.filterText, selectedManualAccountId === account.id && styles.filterTextActive]}>{account.name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            {data.customTags.length ? (
+              <>
+                <Text style={styles.fieldLabel}>TAGS</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
+                  {data.customTags.map((tag) => {
+                    const selected = manualTags.includes(tag);
+                    return (
+                      <Pressable key={tag} onPress={() => setManualTags(selected ? manualTags.filter((item) => item !== tag) : [...manualTags, tag])} style={[styles.filterChip, selected && styles.filterChipActive]}>
+                        <Text style={[styles.filterText, selected && styles.filterTextActive]}>#{tag}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            ) : null}
             <Text style={styles.fieldLabel}>NOTES (OPTIONAL)</Text>
             <TextInput value={manualNotes} onChangeText={setManualNotes} placeholder="Add a little context…" placeholderTextColor="#9AA7A2" style={styles.input} />
-            <Pressable onPress={() => setManualWasteful(!manualWasteful)} style={styles.toggleRow}>
+            {manualType === 'Debit' ? <Pressable onPress={() => setManualWasteful(!manualWasteful)} style={styles.toggleRow}>
               <View style={[styles.checkbox, manualWasteful && styles.checkboxChecked]}>
                 {manualWasteful ? <MaterialCommunityIcons name="check" size={14} color={COLORS.surface} /> : null}
               </View>
@@ -649,11 +754,11 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 <Text style={styles.toggleDetail}>You can change this flag later.</Text>
               </View>
               <MaterialCommunityIcons name="alert-circle-outline" size={19} color={manualWasteful ? COLORS.redInk : COLORS.muted} />
-            </Pressable>
+            </Pressable> : null}
             {manualError ? <InlineMessage message={manualError} tone="error" /> : null}
             <Pressable onPress={saveManualEntry} style={styles.primaryButton}>
               <MaterialCommunityIcons name="plus" size={19} color={COLORS.green} />
-              <Text style={styles.primaryButtonText}>Save expense</Text>
+              <Text style={styles.primaryButtonText}>Save {manualType === 'Debit' ? 'expense' : 'income'}</Text>
             </Pressable>
           </View>
         </View>
@@ -744,7 +849,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       ? renderSmsTracker()
       : activeTab === 'bills'
         ? renderBills()
-        : renderCoach();
+        : activeTab === 'coach'
+          ? renderCoach()
+          : <FinanceTools screen={activeTab} onNavigate={navigateFinanceTool} />;
 
   return (
     <SafeAreaView style={styles.app}>
@@ -756,18 +863,37 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
           <Text style={styles.storageWarningText}>{storageMessage}</Text>
         </View>
       ) : null}
+      {hydrated && data.settings.dailyReminderEnabled && !data.transactions.some((transaction) => transaction.date === todayString()) ? (
+        <Pressable onPress={() => router.navigate('/(tabs)/transactions')} style={styles.reminderBanner}>
+          <MaterialCommunityIcons name="calendar-check-outline" size={16} color={COLORS.green} />
+          <Text style={styles.reminderBannerText}>A gentle reminder to log today’s spending.</Text>
+          <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.green} />
+        </Pressable>
+      ) : null}
       {!hydrated ? (
         <View style={styles.loadingScreen}>
           <ActivityIndicator size="large" color={COLORS.green} />
           <Text style={styles.loadingText}>Opening your private spending space…</Text>
         </View>
       ) : (
-        <View style={styles.screenWrap}>{screen}</View>
+        <View style={styles.screenWrap}>
+          {data.settings.passcodeEnabled && !passcodeUnlocked ? (
+            <View style={styles.lockScreen}>
+              <View style={styles.lockIcon}><MaterialCommunityIcons name="lock-outline" size={26} color={COLORS.green} /></View>
+              <Text style={styles.lockTitle}>SmartSpendAI is locked</Text>
+              <Text style={styles.lockCopy}>Enter your app passcode to view your financial data.</Text>
+              <TextInput value={lockInput} onChangeText={(text) => { setLockInput(text.replace(/\D/g, '').slice(0, 8)); setLockError(''); }} keyboardType="number-pad" secureTextEntry placeholder="Passcode" style={styles.lockInput} onSubmitEditing={() => { void attemptUnlock(); }} />
+              {lockError ? <Text style={styles.lockError}>{lockError}</Text> : null}
+              <Pressable disabled={!lockInput} onPress={() => { void attemptUnlock(); }} style={[styles.lockButton, !lockInput && styles.buttonDisabled]}><Text style={styles.lockButtonText}>Unlock</Text></Pressable>
+            </View>
+          ) : screen}
+        </View>
       )}
       <View style={styles.navOuter}>
         <View style={[styles.bottomNav, wide && styles.bottomNavWide]}>
           {NAV_ITEMS.map((item) => {
-            const selected = activeTab === item.key;
+            const selected = activeTab === item.key
+              || (item.key === 'more' && !['dashboard', 'sms', 'bills', 'coach'].includes(activeTab));
             return (
               <Pressable key={item.key} accessibilityRole="tab" accessibilityState={{ selected }} onPress={() => router.navigate(item.href)} style={styles.navItem}>
                 <View style={[styles.navIconWrap, selected && styles.navIconSelected]}>
@@ -897,7 +1023,17 @@ const styles = StyleSheet.create({
   localBadgeText: { color: '#58733D', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
   storageWarning: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: COLORS.redSoft },
   storageWarningText: { flex: 1, color: COLORS.redInk, fontSize: 12, lineHeight: 17 },
+  reminderBanner: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 15, backgroundColor: '#EFF5E9' },
+  reminderBannerText: { flex: 1, color: COLORS.green, fontSize: 11, fontWeight: '700' },
   screenWrap: { flex: 1 },
+  lockScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 13 },
+  lockIcon: { width: 58, height: 58, borderRadius: 19, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
+  lockTitle: { color: COLORS.ink, fontSize: 21, fontWeight: '800' },
+  lockCopy: { color: COLORS.muted, fontSize: 12, textAlign: 'center', lineHeight: 18, maxWidth: 280 },
+  lockInput: { width: '100%', maxWidth: 280, minHeight: 48, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, backgroundColor: COLORS.surface, paddingHorizontal: 14, color: COLORS.ink, textAlign: 'center', letterSpacing: 4, fontSize: 18 },
+  lockError: { color: COLORS.redInk, fontSize: 11 },
+  lockButton: { width: '100%', maxWidth: 280, minHeight: 46, borderRadius: 12, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
+  lockButtonText: { color: COLORS.green, fontSize: 13, fontWeight: '800' },
   loadingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   loadingText: { color: COLORS.muted, fontSize: 13 },
   pageContent: { paddingHorizontal: 16, paddingTop: 23, paddingBottom: 26, gap: 14 },

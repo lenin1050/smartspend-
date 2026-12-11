@@ -1,0 +1,1036 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as Crypto from 'expo-crypto';
+import * as DocumentPicker from 'expo-document-picker';
+import * as Sharing from 'expo-sharing';
+import React, { useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
+import { useAppData } from '../context/AppDataContext';
+import {
+  addMonths,
+  categoryFromMerchantRules,
+  createEmptyAppData,
+  findDuplicateTransaction,
+  getAccountBalance,
+  getDefaultAccountId,
+  getNetWorth,
+  nextRecurringDate,
+  normalizeAppData,
+} from '../services/financeData';
+import { formatInr } from '../services/geminiService';
+import {
+  Account,
+  AccountGroup,
+  AppData,
+  BudgetCap,
+  CategoryKind,
+  CustomCategory,
+  INCOME_CATEGORIES,
+  RecurringBill,
+  Transaction,
+  TransactionType,
+  CATEGORIES,
+} from '../types';
+
+export type FinanceToolScreen = 'more' | 'accounts' | 'transactions' | 'stats' | 'budgets' | 'settings';
+export type FinanceToolTarget = Exclude<FinanceToolScreen, 'more'>;
+
+const GROUPS: AccountGroup[] = ['Cash', 'Bank Accounts', 'Cards', 'UPI / Wallets'];
+const COLORS = ['#173A32', '#88B850', '#E4A747', '#5D7EBC', '#BA6C8A', '#619B9E', '#9477B5', '#C97943'];
+const CATEGORY_ICONS = ['tag-outline', 'heart-outline', 'briefcase-outline', 'home-outline', 'school-outline', 'medical-bag', 'airplane', 'shopping-outline'];
+const TODAY_DATE = new Date();
+const TODAY = `${TODAY_DATE.getFullYear()}-${String(TODAY_DATE.getMonth() + 1).padStart(2, '0')}-${String(TODAY_DATE.getDate()).padStart(2, '0')}`;
+const MONTH = TODAY.slice(0, 7);
+
+function makeId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function money(value: string): number {
+  return Number(value.replace(/,/g, '').trim());
+}
+
+function monthLabel(value: string): string {
+  const [year, month] = value.split('-').map(Number);
+  return new Date(year, month - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+}
+
+function validDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T12:00:00`);
+  return !Number.isNaN(date.getTime())
+    && date.getFullYear() === Number(value.slice(0, 4))
+    && date.getMonth() === Number(value.slice(5, 7)) - 1
+    && date.getDate() === Number(value.slice(8, 10));
+}
+
+function csvCell(value: string | number): string {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function FinanceTools({
+  screen,
+  onNavigate,
+}: {
+  screen: FinanceToolScreen;
+  onNavigate: (target: FinanceToolTarget) => void;
+}): React.JSX.Element {
+  const { data, updateData, lockApp } = useAppData();
+  const [notice, setNotice] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [accountGroup, setAccountGroup] = useState<AccountGroup>('Bank Accounts');
+  const [accountBalance, setAccountBalance] = useState('');
+  const [cardPayable, setCardPayable] = useState('');
+  const [creditLimit, setCreditLimit] = useState('');
+  const [institution, setInstitution] = useState('');
+  const [accountHint, setAccountHint] = useState('');
+  const [editingAccountId, setEditingAccountId] = useState('');
+  const [fromAccountSelection, setFromAccountSelection] = useState('');
+  const [toAccountId, setToAccountId] = useState('');
+  const [transferAmount, setTransferAmount] = useState('');
+  const [transferDate, setTransferDate] = useState(TODAY);
+  const [transferNotes, setTransferNotes] = useState('');
+  const [viewMode, setViewMode] = useState<'Daily' | 'Calendar' | 'Monthly'>('Daily');
+  const [selectedDate, setSelectedDate] = useState(TODAY);
+  const [selectedMonth, setSelectedMonth] = useState(MONTH);
+  const [statsType, setStatsType] = useState<'Income' | 'Expense'>('Expense');
+  const [statsCategory, setStatsCategory] = useState('');
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [accountFilter, setAccountFilter] = useState('All');
+  const [showQuickEntry, setShowQuickEntry] = useState(false);
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickAmount, setQuickAmount] = useState('');
+  const [quickType, setQuickType] = useState<TransactionType>('Debit');
+  const [quickTags, setQuickTags] = useState<string[]>([]);
+  const [quickCategory, setQuickCategory] = useState<string>(CATEGORIES[0]);
+  const [quickAccountSelection, setQuickAccountSelection] = useState('');
+  const [budgetCategory, setBudgetCategory] = useState('All categories');
+  const [budgetAmount, setBudgetAmount] = useState('');
+  const [categoryName, setCategoryName] = useState('');
+  const [categoryKind, setCategoryKind] = useState<CategoryKind>('Expense');
+  const [categoryIcon, setCategoryIcon] = useState('tag-outline');
+  const [categoryColor, setCategoryColor] = useState(COLORS[1]);
+  const [editingCategoryId, setEditingCategoryId] = useState('');
+  const [tagDraft, setTagDraft] = useState('');
+  const [ruleMerchant, setRuleMerchant] = useState('');
+  const [ruleCategory, setRuleCategory] = useState<string>(CATEGORIES[0]);
+  const [recurringTitle, setRecurringTitle] = useState('');
+  const [recurringAmount, setRecurringAmount] = useState('');
+  const [recurringCadence, setRecurringCadence] = useState<'Weekly' | 'Monthly'>('Monthly');
+  const [recurringCategory, setRecurringCategory] = useState('Bills & Utilities');
+  const [recurringAccountSelection, setRecurringAccountSelection] = useState('');
+  const [recurringTags, setRecurringTags] = useState<string[]>([]);
+  const [passcodeDraft, setPasscodeDraft] = useState('');
+  const [passcodeConfirm, setPasscodeConfirm] = useState('');
+  const [resetArmed, setResetArmed] = useState(false);
+
+  const categories = useMemo(
+    () => [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)],
+    [data.customCategories],
+  );
+  const allCategories = useMemo(
+    () => [...categories, ...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)],
+    [categories, data.customCategories],
+  );
+  const quickCategories = quickType === 'Debit'
+    ? categories
+    : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)];
+  const fromAccountId = data.accounts.some((account) => account.id === fromAccountSelection)
+    ? fromAccountSelection
+    : getDefaultAccountId(data);
+  const quickAccount = data.accounts.some((account) => account.id === quickAccountSelection)
+    ? quickAccountSelection
+    : getDefaultAccountId(data);
+  const recurringAccount = data.accounts.some((account) => account.id === recurringAccountSelection)
+    ? recurringAccountSelection
+    : getDefaultAccountId(data);
+  const netWorth = useMemo(() => getNetWorth(data), [data]);
+  const monthTransactions = useMemo(
+    () => data.transactions.filter((transaction) => transaction.date.slice(0, 7) === selectedMonth),
+    [data.transactions, selectedMonth],
+  );
+
+  function patchData(patch: Partial<AppData>): void {
+    updateData((current) => ({ ...current, ...patch }));
+  }
+
+  function addOrEditAccount(): void {
+    const name = accountName.trim();
+    const balance = money(accountBalance || '0');
+    const payable = money(cardPayable || '0');
+    const limit = money(creditLimit || '0');
+    if (!name || !Number.isFinite(balance) || balance < 0 || !Number.isFinite(payable) || payable < 0 || !Number.isFinite(limit) || limit < 0) {
+      setNotice('Enter an account name and valid non-negative balance amounts.');
+      return;
+    }
+    const id = editingAccountId || makeId('account');
+    const account: Account = {
+      id,
+      name,
+      group: accountGroup,
+      openingBalance: accountGroup === 'Cards' ? 0 : balance,
+      balancePayable: accountGroup === 'Cards' ? payable : 0,
+      creditLimit: accountGroup === 'Cards' ? limit : 0,
+      institution: institution.trim(),
+      accountHint: accountHint.replace(/\D/g, '').slice(-6),
+      icon: accountGroup === 'Cards' ? 'credit-card-outline' : accountGroup === 'Cash' ? 'cash' : 'bank-outline',
+      color: COLORS[data.accounts.length % COLORS.length],
+      isDefault: false,
+    };
+    updateData((current) => ({
+      ...current,
+      accounts: editingAccountId
+        ? current.accounts.map((item) => item.id === id ? { ...item, ...account, isDefault: item.isDefault } : item)
+        : [...current.accounts, account],
+    }));
+    setAccountName('');
+    setAccountBalance('');
+    setCardPayable('');
+    setCreditLimit('');
+    setInstitution('');
+    setAccountHint('');
+    setEditingAccountId('');
+    setNotice(editingAccountId ? 'Account updated.' : 'Account added.');
+  }
+
+  function editAccount(account: Account): void {
+    setEditingAccountId(account.id);
+    setAccountName(account.name);
+    setAccountGroup(account.group);
+    setAccountBalance(String(account.openingBalance));
+    setCardPayable(String(account.balancePayable));
+    setCreditLimit(String(account.creditLimit));
+    setInstitution(account.institution);
+    setAccountHint(account.accountHint);
+  }
+
+  function makeDefaultAccount(accountId: string): void {
+    patchData({
+      accounts: data.accounts.map((account) => ({ ...account, isDefault: account.id === accountId })),
+      settings: { ...data.settings, defaultAccountId: accountId },
+    });
+    setNotice('Default account updated.');
+  }
+
+  function transferBetweenAccounts(): void {
+    const amount = money(transferAmount);
+    if (!fromAccountId || !toAccountId || fromAccountId === toAccountId || !Number.isFinite(amount) || amount <= 0 || !validDate(transferDate)) {
+      setNotice('Choose two different accounts and enter a valid amount and date.');
+      return;
+    }
+    const source = data.accounts.find((account) => account.id === fromAccountId);
+    const destination = data.accounts.find((account) => account.id === toAccountId);
+    if (!source || !destination || source.group === 'Cards') {
+      setNotice('A card cannot be used as the source of a transfer. Record card purchases as expenses.');
+      return;
+    }
+    const available = getAccountBalance(source, data);
+    if (available < amount) {
+      setNotice(`Transfer exceeds the available balance in ${source.name} (${formatInr(Math.max(0, available))}).`);
+      return;
+    }
+    patchData({
+      transfers: [{
+        id: makeId('transfer'),
+        fromAccountId,
+        toAccountId,
+        amount,
+        date: transferDate,
+        notes: transferNotes.trim(),
+      }, ...data.transfers],
+    });
+    setTransferAmount('');
+    setTransferNotes('');
+    setNotice('Transfer recorded between accounts.');
+  }
+
+  function createQuickTransaction(): void {
+    const amount = money(quickAmount);
+    const title = quickTitle.trim();
+    if (!title || !Number.isFinite(amount) || amount <= 0 || !validDate(selectedDate)) {
+      setNotice('Enter a title, an amount above ₹0, and a valid date.');
+      return;
+    }
+    const matchedCategory = categoryFromMerchantRules(title, data.merchantRules) ?? quickCategory;
+    const transaction: Transaction = {
+      id: makeId('transaction'),
+      merchant: title,
+      amount,
+      date: selectedDate,
+      type: quickType,
+      category: matchedCategory,
+      source: 'Manual',
+      accountId: quickAccount || getDefaultAccountId(data),
+      tags: quickTags,
+      isWasteful: false,
+      wastefulReason: '',
+      notes: '',
+    };
+    if (findDuplicateTransaction(data.transactions, transaction)) {
+      setNotice('A matching transaction already exists for this account, date, and amount.');
+      return;
+    }
+    patchData({ transactions: [transaction, ...data.transactions] });
+    setQuickTitle('');
+    setQuickAmount('');
+    setQuickTags([]);
+    setShowQuickEntry(false);
+    setNotice('Transaction added.');
+  }
+
+  function toggleTransactionFlag(transactionId: string, field: 'isStarred' | 'isRecurring'): void {
+    updateData((current) => {
+      const currentTransaction = current.transactions.find((transaction) => transaction.id === transactionId);
+      if (!currentTransaction) return current;
+      if (field === 'isStarred') {
+        return {
+          ...current,
+          transactions: current.transactions.map((transaction) => transaction.id === transactionId
+            ? { ...transaction, isStarred: !transaction.isStarred }
+            : transaction),
+        };
+      }
+
+      const enabled = !currentTransaction.isRecurring;
+      if (!enabled) {
+        return {
+          ...current,
+          transactions: current.transactions.map((transaction) => transaction.id === transactionId
+            ? { ...transaction, isRecurring: false, recurringBillId: undefined }
+            : transaction),
+          recurringBills: current.recurringBills.filter((bill) => bill.id !== currentTransaction.recurringBillId),
+        };
+      }
+      const bill: RecurringBill = {
+        id: makeId('recurring'),
+        title: currentTransaction.merchant,
+        amount: currentTransaction.amount,
+        category: currentTransaction.category,
+        accountId: currentTransaction.accountId,
+        cadence: 'Monthly',
+        nextDueDate: nextRecurringDate(TODAY, 'Monthly'),
+        tags: currentTransaction.tags,
+        isActive: true,
+      };
+      return {
+        ...current,
+        transactions: current.transactions.map((transaction) => transaction.id === transactionId
+          ? { ...transaction, isRecurring: true, recurringBillId: bill.id }
+          : transaction),
+        recurringBills: [bill, ...current.recurringBills],
+      };
+    });
+  }
+
+  function addBudget(): void {
+    const amount = money(budgetAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setNotice('Enter a budget cap greater than ₹0.');
+      return;
+    }
+    const category = budgetCategory === 'All categories' ? null : budgetCategory;
+    const existing = data.budgets.find((budget) => budget.month === selectedMonth && budget.category === category);
+    const budget: BudgetCap = { id: existing?.id ?? makeId('budget'), month: selectedMonth, category, amount };
+    patchData({ budgets: [...data.budgets.filter((item) => item.id !== budget.id), budget] });
+    setBudgetAmount('');
+    setNotice('Monthly budget cap saved.');
+  }
+
+  function saveCustomCategory(): void {
+    const name = categoryName.trim();
+    if (!name || allCategories.some((item) => item.toLowerCase() === name.toLowerCase() && !data.customCategories.some((category) => category.id === editingCategoryId && category.name === item))) {
+      setNotice('Enter a unique category name.');
+      return;
+    }
+    const current = data.customCategories.find((category) => category.id === editingCategoryId);
+    const category: CustomCategory = {
+      id: current?.id ?? makeId('category'),
+      name,
+      type: categoryKind,
+      icon: categoryIcon,
+      color: categoryColor,
+    };
+    updateData((currentData) => ({
+      ...currentData,
+      customCategories: [...currentData.customCategories.filter((item) => item.id !== category.id), category],
+      transactions: current && current.name !== name
+        ? currentData.transactions.map((transaction) => transaction.category === current.name ? { ...transaction, category: name } : transaction)
+        : currentData.transactions,
+      budgets: current && current.name !== name
+        ? currentData.budgets.map((budget) => budget.category === current.name ? { ...budget, category: name } : budget)
+        : currentData.budgets,
+      merchantRules: current && current.name !== name
+        ? currentData.merchantRules.map((rule) => rule.category === current.name ? { ...rule, category: name } : rule)
+        : currentData.merchantRules,
+      recurringBills: current && current.name !== name
+        ? currentData.recurringBills.map((bill) => bill.category === current.name ? { ...bill, category: name } : bill)
+        : currentData.recurringBills,
+    }));
+    setCategoryName('');
+    setEditingCategoryId('');
+    setCategoryIcon('tag-outline');
+    setCategoryColor(COLORS[1]);
+    setNotice('Custom category saved.');
+  }
+
+  function addTag(): void {
+    const tag = tagDraft.trim().replace(/^#/, '');
+    if (!tag) return;
+    patchData({ customTags: [...new Set([...data.customTags, tag])] });
+    setTagDraft('');
+  }
+
+  function addMerchantRule(): void {
+    const merchant = ruleMerchant.trim();
+    if (!merchant) {
+      setNotice('Enter a merchant name or matching text.');
+      return;
+    }
+    patchData({
+      merchantRules: [{ id: makeId('merchant-rule'), merchant, category: ruleCategory }, ...data.merchantRules],
+    });
+    setRuleMerchant('');
+    setNotice(`Future SMS and manual entries matching ${merchant} will use ${ruleCategory}.`);
+  }
+
+  function addRecurringBill(): void {
+    const amount = money(recurringAmount);
+    if (!recurringTitle.trim() || !Number.isFinite(amount) || amount <= 0) {
+      setNotice('Enter a recurring bill title and a valid amount.');
+      return;
+    }
+    const bill: RecurringBill = {
+      id: makeId('recurring'),
+      title: recurringTitle.trim(),
+      amount,
+      category: recurringCategory,
+      accountId: recurringAccount || getDefaultAccountId(data),
+      cadence: recurringCadence,
+      nextDueDate: nextRecurringDate(TODAY, recurringCadence),
+      tags: recurringTags,
+      isActive: true,
+    };
+    patchData({ recurringBills: [bill, ...data.recurringBills] });
+    setRecurringTitle('');
+    setRecurringAmount('');
+    setRecurringTags([]);
+    setNotice('Recurring bill saved. Add it to the ledger when it is paid.');
+  }
+
+  function addRecurringToLedger(bill: RecurringBill): void {
+    const transaction: Transaction = {
+      id: makeId('transaction'),
+      merchant: bill.title,
+      amount: bill.amount,
+      date: TODAY,
+      type: 'Debit',
+      category: bill.category,
+      source: 'Manual',
+      accountId: bill.accountId,
+      tags: bill.tags,
+      isWasteful: false,
+      wastefulReason: '',
+      notes: 'Added from recurring bill',
+      isRecurring: true,
+      recurringBillId: bill.id,
+    };
+    if (findDuplicateTransaction(data.transactions, transaction)) {
+      setNotice(`${bill.title} is already in today's ledger.`);
+      return;
+    }
+    updateData((current) => ({
+      ...current,
+      transactions: [transaction, ...current.transactions],
+      recurringBills: current.recurringBills.map((item) => item.id === bill.id
+        ? { ...item, nextDueDate: nextRecurringDate(TODAY, item.cadence) }
+        : item),
+    }));
+    setNotice(`${bill.title} added to today's ledger.`);
+  }
+
+  async function exportData(format: 'json' | 'csv'): Promise<void> {
+    try {
+      const content = format === 'json'
+        ? JSON.stringify({ format: 'SmartSpendAI', version: 1, createdAt: new Date().toISOString(), data }, null, 2)
+        : [
+          ['Date', 'Merchant', 'Amount INR', 'Type', 'Category', 'Account', 'Source', 'Tags', 'Wasteful', 'Notes'].map(csvCell).join(','),
+          ...data.transactions.map((transaction) => [
+            transaction.date,
+            transaction.merchant,
+            transaction.amount,
+            transaction.type,
+            transaction.category,
+            data.accounts.find((account) => account.id === transaction.accountId)?.name ?? 'Unknown',
+            transaction.source,
+            transaction.tags.join('; '),
+            transaction.isWasteful ? 'Yes' : 'No',
+            transaction.notes,
+          ].map(csvCell).join(',')),
+        ].join('\r\n');
+      const fileName = `smartspendai-${TODAY}.${format}`;
+      if (Platform.OS === 'web') {
+        const blob = new Blob([content], { type: format === 'json' ? 'application/json' : 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = fileName;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } else {
+        const { File, Paths } = await import('expo-file-system');
+        const file = new File(Paths.cache, fileName);
+        file.create({ overwrite: true });
+        await file.write(content);
+        if (!await Sharing.isAvailableAsync()) throw new Error('The system share sheet is not available on this device.');
+        await Sharing.shareAsync(file.uri, { mimeType: format === 'json' ? 'application/json' : 'text/csv' });
+      }
+      setNotice(`${format.toUpperCase()} export is ready.`);
+    } catch (error) {
+      setNotice(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function importData(): Promise<void> {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', 'text/json'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      let content: string;
+      if (Platform.OS === 'web' && asset.file) {
+        content = await asset.file.text();
+      } else {
+        const { File } = await import('expo-file-system');
+        content = await new File(asset.uri).text();
+      }
+      const decoded: unknown = JSON.parse(content);
+      if (!isRecord(decoded) || decoded.format !== 'SmartSpendAI' || decoded.version !== 1 || !isRecord(decoded.data)) {
+        throw new Error('This is not a supported SmartSpendAI JSON backup.');
+      }
+      const backupData = decoded.data;
+      const requiredArrays = ['transactions', 'receipts', 'chatHistory', 'accounts', 'transfers', 'budgets', 'customCategories', 'customTags', 'merchantRules', 'recurringBills'];
+      if (requiredArrays.some((key) => !Array.isArray(backupData[key])) || !isRecord(backupData.settings)) {
+        throw new Error('The backup is incomplete or has an unsupported structure.');
+      }
+      const restored = normalizeAppData(backupData);
+      patchData(restored);
+      if (restored.settings.passcodeEnabled) lockApp();
+      setNotice(`Restored ${restored.transactions.length} transactions from the selected backup.`);
+    } catch (error) {
+      setNotice(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function setPasscode(): Promise<void> {
+    if (!/^\d{4,8}$/.test(passcodeDraft) || passcodeDraft !== passcodeConfirm) {
+      setNotice('Enter a matching passcode with 4 to 8 digits.');
+      return;
+    }
+    try {
+      const salt = Array.from(Crypto.getRandomBytes(16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      const passcodeHash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${salt}:${passcodeDraft}`);
+      patchData({
+        settings: { ...data.settings, passcodeEnabled: true, passcodeSalt: salt, passcodeHash },
+      });
+      setPasscodeDraft('');
+      setPasscodeConfirm('');
+      lockApp();
+      setNotice('Passcode lock enabled. Enter your passcode to continue.');
+    } catch (error) {
+      setNotice(`Could not enable passcode lock: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function disablePasscode(): Promise<void> {
+    patchData({
+      settings: { ...data.settings, passcodeEnabled: false, passcodeSalt: '', passcodeHash: '' },
+    });
+    setNotice('Passcode lock disabled.');
+  }
+
+  function resetAllData(): void {
+    if (!resetArmed) {
+      setResetArmed(true);
+      setNotice('Tap “Reset all local data” again within 5 seconds to confirm.');
+      setTimeout(() => setResetArmed(false), 5000);
+      return;
+    }
+    patchData(createEmptyAppData());
+    setResetArmed(false);
+    setNotice('All SmartSpendAI data has been reset on this device.');
+  }
+
+  function renderMore(): React.JSX.Element {
+    const destinations: { key: FinanceToolTarget; label: string; caption: string; icon: keyof typeof MaterialCommunityIcons.glyphMap }[] = [
+      { key: 'accounts', label: 'Accounts & wallets', caption: 'Balances, cards, and transfers', icon: 'wallet-outline' },
+      { key: 'transactions', label: 'Transactions', caption: 'Daily, calendar, and monthly views', icon: 'format-list-bulleted' },
+      { key: 'stats', label: 'Stats', caption: 'Income, expenses, and category shares', icon: 'chart-donut' },
+      { key: 'budgets', label: 'Budgets & rules', caption: 'Caps, categories, recurring bills', icon: 'wallet-plus-outline' },
+      { key: 'settings', label: 'Settings & backup', caption: 'Export, restore, privacy, and reminders', icon: 'cog-outline' },
+    ];
+    return (
+      <View style={styles.card}>
+        {destinations.map((destination) => (
+          <Pressable key={destination.key} onPress={() => onNavigate(destination.key)} style={styles.destinationRow}>
+            <View style={styles.iconBox}><MaterialCommunityIcons name={destination.icon} size={21} color={GREEN} /></View>
+            <View style={styles.grow}><Text style={styles.title}>{destination.label}</Text><Text style={styles.muted}>{destination.caption}</Text></View>
+            <MaterialCommunityIcons name="chevron-right" size={22} color={MUTED} />
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
+
+  function renderAccounts(): React.JSX.Element {
+    const spendableAccounts = data.accounts.filter((account) => account.group !== 'Cards');
+    return (
+      <>
+        <View style={styles.summaryRow}>
+          <Summary label="Assets" amount={netWorth.assets} />
+          <Summary label="Liabilities" amount={netWorth.liabilities} />
+          <Summary label="Net worth" amount={netWorth.netWorth} />
+        </View>
+        <View style={styles.card}>
+          <Heading title={editingAccountId ? 'Edit account' : 'Add account'} subtitle="Keep cash, bank, cards, and wallet balances in one place." />
+          <TextInput value={accountName} onChangeText={setAccountName} placeholder="Account name" style={styles.input} />
+          <Chips values={GROUPS} selected={accountGroup} onSelect={setAccountGroup} />
+          <View style={styles.row}>
+            <TextInput value={accountGroup === 'Cards' ? cardPayable : accountBalance} onChangeText={accountGroup === 'Cards' ? setCardPayable : setAccountBalance} keyboardType="decimal-pad" placeholder={accountGroup === 'Cards' ? 'Outstanding balance (₹)' : 'Current balance (₹)'} style={[styles.input, styles.half]} />
+            {accountGroup === 'Cards' ? <TextInput value={creditLimit} onChangeText={setCreditLimit} keyboardType="decimal-pad" placeholder="Credit limit (₹)" style={[styles.input, styles.half]} /> : null}
+          </View>
+          <View style={styles.row}>
+            <TextInput value={institution} onChangeText={setInstitution} placeholder="Bank / provider (optional)" style={[styles.input, styles.half]} />
+            <TextInput value={accountHint} onChangeText={setAccountHint} placeholder="Last digits (optional)" keyboardType="number-pad" style={[styles.input, styles.half]} />
+          </View>
+          <Action label={editingAccountId ? 'Save account' : 'Add account'} onPress={addOrEditAccount} />
+        </View>
+        <View style={styles.card}>
+          <Heading title="Your accounts" subtitle="Select an account to edit or make it the default." />
+          {data.accounts.map((account) => {
+            const balance = getAccountBalance(account, data);
+            return (
+              <View key={account.id} style={styles.itemRow}>
+                <View style={[styles.accountIcon, { backgroundColor: account.color }]}><MaterialCommunityIcons name={account.icon as keyof typeof MaterialCommunityIcons.glyphMap} size={18} color="#fff" /></View>
+                      <View style={styles.grow}><Text style={styles.title}>{account.name}</Text><Text style={styles.muted}>{account.group}{account.accountHint ? ` · ••${account.accountHint}` : ''}{account.isDefault ? ' · Default' : ''}</Text>{account.group === 'Cards' ? <Text style={styles.muted}>Balance payable / outstanding · Limit {formatInr(account.creditLimit)}</Text> : null}</View>
+                      <Text style={styles.amount}>{account.group === 'Cards' && balance > 0 ? '−' : ''}{formatInr(Math.abs(balance))}</Text>
+                <Pressable onPress={() => editAccount(account)} style={styles.smallButton}><Text style={styles.smallButtonText}>Edit</Text></Pressable>
+                {!account.isDefault ? <Pressable onPress={() => makeDefaultAccount(account.id)} style={styles.smallButton}><Text style={styles.smallButtonText}>Default</Text></Pressable> : null}
+              </View>
+            );
+          })}
+        </View>
+        <View style={styles.card}>
+          <Heading title="Transfer money" subtitle="Move funds between your own accounts without counting it as income or spending." />
+          <Text style={styles.label}>FROM</Text>
+          <Chips values={spendableAccounts.map((account) => account.id)} labels={spendableAccounts.map((account) => account.name)} selected={fromAccountId} onSelect={setFromAccountSelection} />
+          <Text style={styles.label}>TO</Text>
+          <Chips values={data.accounts.filter((account) => account.id !== fromAccountId).map((account) => account.id)} labels={data.accounts.filter((account) => account.id !== fromAccountId).map((account) => account.name)} selected={toAccountId} onSelect={setToAccountId} />
+          <View style={styles.row}>
+            <TextInput value={transferAmount} onChangeText={setTransferAmount} keyboardType="decimal-pad" placeholder="Amount (₹)" style={[styles.input, styles.half]} />
+            <TextInput value={transferDate} onChangeText={setTransferDate} placeholder="YYYY-MM-DD" style={[styles.input, styles.half]} />
+          </View>
+          <TextInput value={transferNotes} onChangeText={setTransferNotes} placeholder="Notes (optional)" style={styles.input} />
+          <Action label="Record transfer" onPress={transferBetweenAccounts} />
+          {data.transfers.slice(0, 5).map((transfer) => (
+            <Text key={transfer.id} style={styles.muted}>{data.accounts.find((account) => account.id === transfer.fromAccountId)?.name} → {data.accounts.find((account) => account.id === transfer.toAccountId)?.name} · {formatInr(transfer.amount)} · {transfer.date}</Text>
+          ))}
+        </View>
+      </>
+    );
+  }
+
+  function renderTransactions(): React.JSX.Element {
+    const filtered = data.transactions.filter((transaction) => {
+      const query = search.trim().toLowerCase();
+      return (!query || `${transaction.merchant} ${transaction.notes} ${transaction.tags.join(' ')}`.toLowerCase().includes(query))
+        && (categoryFilter === 'All' || transaction.category === categoryFilter)
+        && (accountFilter === 'All' || transaction.accountId === accountFilter);
+    }).sort((left, right) => right.date.localeCompare(left.date));
+    const dayTransactions = filtered.filter((transaction) => transaction.date === selectedDate);
+    const dailyIncome = dayTransactions.filter((transaction) => transaction.type === 'Credit').reduce((sum, item) => sum + item.amount, 0);
+    const dailyExpense = dayTransactions.filter((transaction) => transaction.type === 'Debit').reduce((sum, item) => sum + item.amount, 0);
+    const monthDays = new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5, 7)), 0).getDate();
+    const firstWeekday = (new Date(`${selectedMonth}-01T12:00:00`).getDay() + 6) % 7;
+    const monthTotals = new Map<string, { income: number; expense: number }>();
+    for (const transaction of filtered.filter((item) => item.date.slice(0, 7) === selectedMonth)) {
+      const key = transaction.date.slice(8, 10);
+      const totals = monthTotals.get(key) ?? { income: 0, expense: 0 };
+      if (transaction.type === 'Credit') totals.income += transaction.amount;
+      else totals.expense += transaction.amount;
+      monthTotals.set(key, totals);
+    }
+    const monthlyRollup = new Map<string, { income: number; expense: number }>();
+    for (const transaction of filtered) {
+      const key = transaction.date.slice(0, 7);
+      const totals = monthlyRollup.get(key) ?? { income: 0, expense: 0 };
+      if (transaction.type === 'Credit') totals.income += transaction.amount;
+      else totals.expense += transaction.amount;
+      monthlyRollup.set(key, totals);
+    }
+    const starred = data.transactions.filter((transaction) => transaction.isStarred);
+    return (
+      <>
+        <View style={styles.card}>
+          <View style={styles.headingRow}>
+            <Heading title="Transaction ledger" subtitle="Search and filter across your local activity." />
+            <Pressable accessibilityLabel="Quick add transaction" onPress={() => setShowQuickEntry(!showQuickEntry)} style={styles.fab}><MaterialCommunityIcons name={showQuickEntry ? 'close' : 'plus'} size={22} color="#fff" /></Pressable>
+          </View>
+          <View style={styles.segmentRow}>
+            {(['Daily', 'Calendar', 'Monthly'] as const).map((mode) => <Pressable key={mode} onPress={() => setViewMode(mode)} style={[styles.segment, viewMode === mode && styles.segmentActive]}><Text style={[styles.segmentText, viewMode === mode && styles.segmentTextActive]}>{mode}</Text></Pressable>)}
+          </View>
+          {showQuickEntry ? (
+            <View style={styles.quickCard}>
+              <TextInput value={quickTitle} onChangeText={setQuickTitle} placeholder="Merchant / title" style={styles.input} />
+              <View style={styles.row}>
+                <TextInput value={quickAmount} onChangeText={setQuickAmount} placeholder="Amount (₹)" keyboardType="decimal-pad" style={[styles.input, styles.half]} />
+                <TextInput value={selectedDate} onChangeText={setSelectedDate} placeholder="YYYY-MM-DD" style={[styles.input, styles.half]} />
+              </View>
+              <Chips values={['Debit', 'Credit']} labels={['Expense', 'Income']} selected={quickType} onSelect={(value) => {
+                const nextType = value as TransactionType;
+                setQuickType(nextType);
+                setQuickCategory(nextType === 'Debit' ? categories[0] : INCOME_CATEGORIES[0]);
+              }} />
+              <Chips values={quickCategories} selected={quickCategory} onSelect={setQuickCategory} />
+              <Chips values={data.accounts.map((account) => account.id)} labels={data.accounts.map((account) => account.name)} selected={quickAccount} onSelect={setQuickAccountSelection} />
+              {data.customTags.length ? <TagSelection tags={data.customTags} selected={quickTags} onToggle={(tag) => setQuickTags(quickTags.includes(tag) ? quickTags.filter((item) => item !== tag) : [...quickTags, tag])} /> : null}
+              <Action label={`Add ${quickType === 'Debit' ? 'expense' : 'income'}`} onPress={createQuickTransaction} />
+            </View>
+          ) : null}
+          <TextInput value={search} onChangeText={setSearch} placeholder="Search merchant, notes, or tags" style={styles.input} />
+          <Text style={styles.label}>CATEGORY</Text>
+          <Chips values={['All', ...allCategories]} selected={categoryFilter} onSelect={setCategoryFilter} />
+          <Text style={styles.label}>ACCOUNT</Text>
+          <Chips values={['All', ...data.accounts.map((account) => account.id)]} labels={['All accounts', ...data.accounts.map((account) => account.name)]} selected={accountFilter} onSelect={setAccountFilter} />
+          <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous</Text></Pressable><Text style={styles.title}>{monthLabel(selectedMonth)}</Text><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next ›</Text></Pressable></View>
+          {viewMode === 'Daily' ? (
+            <>
+              <TextInput value={selectedDate} onChangeText={setSelectedDate} placeholder="Choose day: YYYY-MM-DD" style={styles.input} />
+              <Text style={styles.muted}>Income {formatInr(dailyIncome)} · Expenses {formatInr(dailyExpense)}</Text>
+              {dayTransactions.map((transaction) => <TransactionLine key={transaction.id} transaction={transaction} data={data} onFlag={toggleTransactionFlag} />)}
+            </>
+          ) : viewMode === 'Calendar' ? (
+            <>
+              <View style={styles.calendarGrid}>{['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, index) => <Text key={`${day}-${index}`} style={[styles.calendarCell, styles.calendarHeader]}>{day}</Text>)}{Array.from({ length: firstWeekday }, (_, index) => <View key={`empty-${index}`} style={styles.calendarCell} />)}{Array.from({ length: monthDays }, (_, index) => {
+                const day = String(index + 1).padStart(2, '0');
+                const totals = monthTotals.get(day) ?? { income: 0, expense: 0 };
+                const date = `${selectedMonth}-${day}`;
+                return <Pressable key={day} onPress={() => { setSelectedDate(date); setViewMode('Daily'); }} style={[styles.calendarCell, styles.calendarDay, selectedDate === date && styles.calendarSelected]}><Text style={styles.calendarDate}>{index + 1}</Text>{totals.income ? <Text style={styles.calendarIncome}>+{Math.round(totals.income)}</Text> : null}{totals.expense ? <Text style={styles.calendarExpense}>−{Math.round(totals.expense)}</Text> : null}</Pressable>;
+              })}</View>
+              <Text style={styles.muted}>Select a date to view its transactions. Amounts in cells are ₹.</Text>
+            </>
+          ) : (
+            [...monthlyRollup.entries()].sort((left, right) => right[0].localeCompare(left[0])).map(([month, totals]) => <View key={month} style={styles.itemRow}><View style={styles.grow}><Text style={styles.title}>{monthLabel(month)}</Text><Text style={styles.muted}>Income {formatInr(totals.income)}</Text></View><Text style={styles.amount}>Spent {formatInr(totals.expense)}</Text></View>)
+          )}
+        </View>
+        <View style={styles.card}>
+          <Heading title="Starred templates" subtitle="Save a frequent transaction for quick re-entry." />
+          {!starred.length ? <Text style={styles.muted}>Tap the star on any transaction to save it as a template.</Text> : starred.map((template) => <Pressable key={template.id} onPress={() => { setQuickTitle(template.merchant); setQuickAmount(String(template.amount)); setQuickType(template.type); setQuickCategory(template.category); setQuickAccountSelection(template.accountId); setQuickTags(template.tags); setShowQuickEntry(true); }} style={styles.destinationRow}><MaterialCommunityIcons name="star" size={18} color="#D19A36" /><Text style={styles.title}>{template.merchant} · {formatInr(template.amount)}</Text></Pressable>)}
+        </View>
+      </>
+    );
+  }
+
+  function renderStats(): React.JSX.Element {
+    const type: TransactionType = statsType === 'Income' ? 'Credit' : 'Debit';
+    const totals = new Map<string, number>();
+    for (const transaction of monthTransactions.filter((item) => item.type === type)) {
+      totals.set(transaction.category, (totals.get(transaction.category) ?? 0) + transaction.amount);
+    }
+    const rows = [...totals.entries()].sort((left, right) => right[1] - left[1]);
+    const total = rows.reduce((sum, [, amount]) => sum + amount, 0);
+    const circumference = 2 * Math.PI * 58;
+    let offset = 0;
+    const chart = rows.map(([category, amount], index) => {
+      const length = total ? (amount / total) * circumference : 0;
+      const segment = { category, amount, length, offset, color: COLORS[index % COLORS.length] };
+      offset += length;
+      return segment;
+    });
+    return (
+      <View style={styles.card}>
+        <Heading title="Monthly stats" subtitle={monthLabel(selectedMonth)} />
+        <View style={styles.segmentRow}>{(['Expense', 'Income'] as const).map((item) => <Pressable key={item} onPress={() => setStatsType(item)} style={[styles.segment, statsType === item && styles.segmentActive]}><Text style={[styles.segmentText, statsType === item && styles.segmentTextActive]}>{item}</Text></Pressable>)}</View>
+        <View style={styles.chartWrap}>
+          <Svg width={190} height={190} viewBox="0 0 140 140">
+            <Circle cx="70" cy="70" r="58" fill="none" stroke="#E8EEEB" strokeWidth="18" />
+            {chart.map((segment) => <Circle key={segment.category} cx="70" cy="70" r="58" fill="none" stroke={segment.color} strokeWidth="18" strokeDasharray={`${segment.length} ${circumference - segment.length}`} strokeDashoffset={-segment.offset} transform="rotate(-90 70 70)" />)}
+          </Svg>
+          <View style={styles.chartCenter}>          <Text style={styles.muted}>{statsType}</Text><Text style={styles.chartTotal}>{formatInr(total)}</Text></View>
+        </View>
+        <Heading title="Category breakdown" subtitle={`${rows.length} categories · share of ${statsType.toLowerCase()} total`} />
+        {rows.map(([category, amount], index) => <Pressable key={category} onPress={() => setStatsCategory(statsCategory === category ? '' : category)} style={[styles.itemRow, statsCategory === category && styles.selectedRow]}><View style={[styles.legendDot, { backgroundColor: COLORS[index % COLORS.length] }]} /><View style={styles.grow}><Text style={styles.title}>{category}</Text><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${total ? Math.min(100, amount / total * 100) : 0}%`, backgroundColor: COLORS[index % COLORS.length] }]} /></View></View><View><Text style={styles.amount}>{formatInr(amount)}</Text><Text style={styles.muted}>{total ? Math.round(amount / total * 100) : 0}%</Text></View></Pressable>)}
+        {!rows.length ? <Text style={styles.muted}>No {statsType.toLowerCase()} transactions in this month yet.</Text> : null}
+        {statsCategory ? (
+          <View>
+            <Heading title={`${statsCategory} transactions`} subtitle="Tap a category again to close this breakdown." />
+            {monthTransactions.filter((transaction) => transaction.category === statsCategory && transaction.type === type).map((transaction) => <TransactionLine key={transaction.id} transaction={transaction} data={data} onFlag={toggleTransactionFlag} />)}
+          </View>
+        ) : null}
+        <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous month</Text></Pressable><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next month ›</Text></Pressable></View>
+      </View>
+    );
+  }
+
+  function renderBudgets(): React.JSX.Element {
+    const currentBudgets = data.budgets.filter((budget) => budget.month === selectedMonth);
+    return (
+      <>
+        <View style={styles.card}>
+          <Heading title="Monthly budget caps" subtitle="Track total and category limits with early overspend warnings." />
+          <View style={styles.row}>
+            <TextInput value={budgetAmount} onChangeText={setBudgetAmount} keyboardType="decimal-pad" placeholder="Monthly cap (₹)" style={[styles.input, styles.half]} />
+            <Chips values={['All categories', ...categories]} selected={budgetCategory} onSelect={setBudgetCategory} />
+          </View>
+          <Action label="Save budget cap" onPress={addBudget} />
+          {currentBudgets.map((budget) => {
+            const spent = data.transactions.filter((transaction) => transaction.type === 'Debit' && transaction.date.slice(0, 7) === selectedMonth && (!budget.category || transaction.category === budget.category)).reduce((sum, transaction) => sum + transaction.amount, 0);
+            const ratio = spent / budget.amount;
+            return <View key={budget.id} style={styles.budgetRow}><View style={styles.headingRow}><Text style={styles.title}>{budget.category ?? 'All categories'}</Text><Text style={[styles.amount, ratio >= 1 ? styles.alertText : ratio >= 0.8 ? styles.warnText : null]}>{ratio >= 1 ? 'Overspent · ' : ratio >= 0.8 ? 'Near cap · ' : ''}{formatInr(spent)} / {formatInr(budget.amount)}</Text></View><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, ratio * 100)}%`, backgroundColor: ratio >= 1 ? '#BA5948' : ratio >= 0.8 ? '#D19A36' : GREEN }]} /></View><Pressable onPress={() => patchData({ budgets: data.budgets.filter((item) => item.id !== budget.id) })} style={styles.textButton}><Text style={styles.textButtonText}>Remove cap</Text></Pressable></View>;
+          })}
+          {!currentBudgets.length ? <Text style={styles.muted}>No budget caps for {monthLabel(selectedMonth)} yet.</Text> : null}
+          <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous month</Text></Pressable><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next month ›</Text></Pressable></View>
+        </View>
+        <View style={styles.card}>
+          <Heading title="Custom categories & tags" subtitle="Add categories for income or expenses, then organize transactions with tags." />
+          <TextInput value={categoryName} onChangeText={setCategoryName} placeholder="New category name" style={styles.input} />
+          <Chips values={['Expense', 'Income']} selected={categoryKind} onSelect={setCategoryKind} />
+          <Text style={styles.label}>ICON</Text>
+          <Chips values={CATEGORY_ICONS} selected={categoryIcon} onSelect={setCategoryIcon} />
+          <Text style={styles.label}>COLOR</Text>
+          <View style={styles.colorRow}>{COLORS.map((color) => <Pressable key={color} accessibilityLabel={`Choose ${color}`} onPress={() => setCategoryColor(color)} style={[styles.colorSwatch, { backgroundColor: color }, categoryColor === color && styles.colorSwatchSelected]} />)}</View>
+          <Action label={editingCategoryId ? 'Update category' : 'Add category'} onPress={saveCustomCategory} />
+          {data.customCategories.map((category) => <View key={category.id} style={styles.itemRow}><View style={[styles.legendDot, { backgroundColor: category.color }]} /><MaterialCommunityIcons name={category.icon as keyof typeof MaterialCommunityIcons.glyphMap} size={17} color={category.color} /><View style={styles.grow}><Text style={styles.title}>{category.name}</Text><Text style={styles.muted}>{category.type}</Text></View><Pressable onPress={() => { setEditingCategoryId(category.id); setCategoryName(category.name); setCategoryKind(category.type); setCategoryIcon(category.icon); setCategoryColor(category.color); }} style={styles.smallButton}><Text style={styles.smallButtonText}>Edit</Text></Pressable><Pressable onPress={() => patchData({ customCategories: data.customCategories.filter((item) => item.id !== category.id) })} style={styles.smallButton}><Text style={styles.smallButtonText}>Remove</Text></Pressable></View>)}
+          <View style={styles.row}><TextInput value={tagDraft} onChangeText={setTagDraft} placeholder="Add a custom tag" style={[styles.input, styles.half]} /><Action label="Add tag" onPress={addTag} /></View>
+          <View style={styles.chipRow}>{data.customTags.map((tag) => <Pressable key={tag} onPress={() => patchData({ customTags: data.customTags.filter((item) => item !== tag) })} style={styles.chip}><Text style={styles.chipText}>#{tag} ×</Text></Pressable>)}</View>
+        </View>
+        <View style={styles.card}>
+          <Heading title="Recurring bills" subtitle="Tag regular payments and add them to the ledger when paid." />
+          <TextInput value={recurringTitle} onChangeText={setRecurringTitle} placeholder="Bill or subscription" style={styles.input} />
+          <View style={styles.row}><TextInput value={recurringAmount} onChangeText={setRecurringAmount} placeholder="Amount (₹)" keyboardType="decimal-pad" style={[styles.input, styles.half]} /><Chips values={categories} selected={recurringCategory} onSelect={setRecurringCategory} /></View>
+          <Chips values={['Weekly', 'Monthly']} selected={recurringCadence} onSelect={setRecurringCadence} />
+          <Chips values={data.accounts.map((account) => account.id)} labels={data.accounts.map((account) => account.name)} selected={recurringAccount} onSelect={setRecurringAccountSelection} />
+          {data.customTags.length ? <TagSelection tags={data.customTags} selected={recurringTags} onToggle={(tag) => setRecurringTags(recurringTags.includes(tag) ? recurringTags.filter((item) => item !== tag) : [...recurringTags, tag])} /> : null}
+          <Action label="Add recurring bill" onPress={addRecurringBill} />
+          {data.recurringBills.map((bill) => <View key={bill.id} style={styles.itemRow}><View style={styles.grow}><Text style={styles.title}>{bill.title} · {formatInr(bill.amount)}</Text><Text style={styles.muted}>{bill.category} · due {bill.nextDueDate} · {bill.cadence}</Text></View><Pressable onPress={() => addRecurringToLedger(bill)} style={styles.smallButton}><Text style={styles.smallButtonText}>Mark paid</Text></Pressable><Pressable onPress={() => patchData({ recurringBills: data.recurringBills.filter((item) => item.id !== bill.id) })} style={styles.smallButton}><Text style={styles.smallButtonText}>Remove</Text></Pressable></View>)}
+        </View>
+        <View style={styles.card}>
+          <Heading title="Merchant rules" subtitle="Automatically categorize matching SMS and manual entries." />
+          <TextInput value={ruleMerchant} onChangeText={setRuleMerchant} placeholder="Merchant match, e.g. Swiggy" style={styles.input} />
+          <Chips values={categories} selected={ruleCategory} onSelect={setRuleCategory} />
+          <Action label="Add merchant rule" onPress={addMerchantRule} />
+          {data.merchantRules.map((rule) => <View key={rule.id} style={styles.itemRow}><Text style={styles.grow}>{rule.merchant} → {rule.category}</Text><Pressable onPress={() => patchData({ merchantRules: data.merchantRules.filter((item) => item.id !== rule.id) })} style={styles.smallButton}><Text style={styles.smallButtonText}>Remove</Text></Pressable></View>)}
+        </View>
+      </>
+    );
+  }
+
+  function renderSettings(): React.JSX.Element {
+    const reminderOn = data.settings.dailyReminderEnabled;
+    return (
+      <>
+        <View style={styles.card}>
+          <Heading title="Backup & restore" subtitle="Your backup stays local until you choose where to save or share it." />
+          <View style={styles.actionRow}><Action label="Export JSON" onPress={() => { void exportData('json'); }} /><Action label="Export CSV" onPress={() => { void exportData('csv'); }} /></View>
+          <Action label="Import JSON backup" onPress={() => { void importData(); }} />
+          <Text style={styles.muted}>JSON restores accounts, transactions, budgets, rules, and settings. CSV contains a portable transaction ledger.</Text>
+        </View>
+        <View style={styles.card}>
+          <Heading title="Privacy & reminders" subtitle="Optional in-app privacy lock and daily logging reminder." />
+          {data.settings.passcodeEnabled ? (
+            <>
+              <Text style={styles.muted}>Passcode lock is on. The passcode is stored as a salted hash in encrypted app data.</Text>
+              <View style={styles.actionRow}><Action label="Lock app now" onPress={lockApp} /><Action label="Disable passcode" onPress={() => { void disablePasscode(); }} /></View>
+            </>
+          ) : (
+            <>
+              <TextInput value={passcodeDraft} onChangeText={setPasscodeDraft} keyboardType="number-pad" secureTextEntry placeholder="New 4–8 digit passcode" style={styles.input} />
+              <TextInput value={passcodeConfirm} onChangeText={setPasscodeConfirm} keyboardType="number-pad" secureTextEntry placeholder="Confirm passcode" style={styles.input} />
+              <Action label="Enable passcode lock" onPress={() => { void setPasscode(); }} />
+            </>
+          )}
+          <Pressable onPress={() => patchData({ settings: { ...data.settings, dailyReminderEnabled: !reminderOn } })} style={styles.settingRow}><View><Text style={styles.title}>Daily logging reminder</Text><Text style={styles.muted}>Show an in-app reminder if today has no transaction.</Text></View><Text style={styles.toggleText}>{reminderOn ? 'ON' : 'OFF'}</Text></Pressable>
+          {reminderOn ? <Text style={styles.muted}>The app displays this reminder when opened; it does not schedule an OS notification.</Text> : null}
+        </View>
+        <View style={styles.card}>
+          <Heading title="Reset app data" subtitle="This permanently clears all local financial records, backups excluded." />
+          <Action label="Reset all local data" onPress={resetAllData} danger={resetArmed} />
+        </View>
+      </>
+    );
+  }
+
+  const title: Record<FinanceToolScreen, string> = {
+    more: 'More tools',
+    accounts: 'Accounts & wallets',
+    transactions: 'Transactions',
+    stats: 'Stats',
+    budgets: 'Budgets & rules',
+    settings: 'Settings',
+  };
+  const subtitle: Record<FinanceToolScreen, string> = {
+    more: 'Manage your money from one private, on-device workspace.',
+    accounts: 'Track your assets, card balances, and account transfers.',
+    transactions: 'Review your ledger by day, month, or calendar.',
+    stats: 'Explore income and spending across categories.',
+    budgets: 'Set limits and create rules that fit your habits.',
+    settings: 'Control local backups, privacy, and reminders.',
+  };
+
+  return (
+    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+      <View style={styles.pageHeading}><Text style={styles.pageTitle}>{title[screen]}</Text><Text style={styles.pageSubtitle}>{subtitle[screen]}</Text></View>
+      {screen === 'more' ? renderMore()
+        : screen === 'accounts' ? renderAccounts()
+          : screen === 'transactions' ? renderTransactions()
+            : screen === 'stats' ? renderStats()
+              : screen === 'budgets' ? renderBudgets()
+                : renderSettings()}
+      {notice ? <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text> : null}
+    </ScrollView>
+  );
+}
+
+function Summary({ label, amount }: { label: string; amount: number }): React.JSX.Element {
+  return <View style={styles.summaryCard}><Text style={styles.muted}>{label}</Text><Text style={styles.summaryAmount}>{formatInr(amount)}</Text></View>;
+}
+
+function Heading({ title, subtitle }: { title: string; subtitle: string }): React.JSX.Element {
+  return <View style={styles.heading}><Text style={styles.sectionTitle}>{title}</Text><Text style={styles.muted}>{subtitle}</Text></View>;
+}
+
+function Action({ label, onPress, danger = false }: { label: string; onPress: () => void; danger?: boolean }): React.JSX.Element {
+  return <Pressable onPress={onPress} style={[styles.action, danger && styles.actionDanger]}><Text style={[styles.actionText, danger && styles.actionDangerText]}>{label}</Text></Pressable>;
+}
+
+function Chips<T extends string>({
+  values,
+  selected,
+  onSelect,
+  labels,
+}: {
+  values: T[];
+  selected: T;
+  onSelect: (value: T) => void;
+  labels?: string[];
+}): React.JSX.Element {
+  return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{values.map((value, index) => <Pressable key={value} onPress={() => onSelect(value)} style={[styles.chip, selected === value && styles.chipSelected]}><Text style={[styles.chipText, selected === value && styles.chipTextSelected]}>{labels?.[index] ?? value}</Text></Pressable>)}</ScrollView>;
+}
+
+function TagSelection({
+  tags,
+  selected,
+  onToggle,
+}: {
+  tags: string[];
+  selected: string[];
+  onToggle: (tag: string) => void;
+}): React.JSX.Element {
+  return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{tags.map((tag) => {
+    const active = selected.includes(tag);
+    return <Pressable key={tag} onPress={() => onToggle(tag)} style={[styles.chip, active && styles.chipSelected]}><Text style={[styles.chipText, active && styles.chipTextSelected]}>#{tag}</Text></Pressable>;
+  })}</ScrollView>;
+}
+
+function TransactionLine({
+  transaction,
+  data,
+  onFlag,
+}: {
+  transaction: Transaction;
+  data: AppData;
+  onFlag: (id: string, field: 'isStarred' | 'isRecurring') => void;
+}): React.JSX.Element {
+  const account = data.accounts.find((item) => item.id === transaction.accountId)?.name ?? 'Account';
+  return (
+    <View style={styles.ledgerRow}>
+      <View style={styles.grow}><Text style={styles.title}>{transaction.merchant}</Text><Text style={styles.muted}>{transaction.category} · {account} · {transaction.source}</Text><Text style={styles.muted}>{transaction.date}{transaction.tags.length ? ` · ${transaction.tags.map((tag) => `#${tag}`).join(' ')}` : ''}</Text></View>
+      <Text style={[styles.amount, transaction.type === 'Credit' && styles.creditText]}>{transaction.type === 'Credit' ? '+' : '−'}{formatInr(transaction.amount)}</Text>
+      <Pressable accessibilityLabel={transaction.isStarred ? 'Unstar template' : 'Star template'} onPress={() => onFlag(transaction.id, 'isStarred')}><MaterialCommunityIcons name={transaction.isStarred ? 'star' : 'star-outline'} size={19} color="#D19A36" /></Pressable>
+      <Pressable accessibilityLabel={transaction.isRecurring ? 'Remove recurring flag' : 'Mark recurring'} onPress={() => onFlag(transaction.id, 'isRecurring')}><MaterialCommunityIcons name={transaction.isRecurring ? 'repeat' : 'repeat-off'} size={19} color={MUTED} /></Pressable>
+    </View>
+  );
+}
+
+const GREEN = '#173A32';
+const MUTED = '#71807B';
+const styles = StyleSheet.create({
+  page: { paddingHorizontal: 16, paddingTop: 22, paddingBottom: 36, gap: 14, width: '100%', maxWidth: 1050, alignSelf: 'center' },
+  pageHeading: { marginBottom: 2 },
+  pageTitle: { color: '#182321', fontSize: 26, fontWeight: '800', letterSpacing: -0.5 },
+  pageSubtitle: { color: MUTED, fontSize: 13, lineHeight: 19, marginTop: 4 },
+  card: { backgroundColor: '#fff', borderRadius: 18, borderWidth: 1, borderColor: '#E4EBE8', padding: 16, gap: 12 },
+  heading: { gap: 3, marginBottom: 2 },
+  headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  sectionTitle: { color: '#182321', fontSize: 16, fontWeight: '800' },
+  title: { color: '#182321', fontSize: 13, fontWeight: '700' },
+  muted: { color: MUTED, fontSize: 11, lineHeight: 16 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  half: { flex: 1, minWidth: 120 },
+  grow: { flex: 1, gap: 2 },
+  input: { minHeight: 43, borderWidth: 1, borderColor: '#DDE6E1', borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, color: '#182321', fontSize: 13, backgroundColor: '#FCFDFC' },
+  label: { color: MUTED, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
+  action: { minHeight: 40, paddingHorizontal: 14, borderRadius: 11, backgroundColor: '#E8F2ED', alignItems: 'center', justifyContent: 'center' },
+  actionText: { color: GREEN, fontSize: 12, fontWeight: '800' },
+  actionDanger: { backgroundColor: '#FCE9E5' },
+  actionDangerText: { color: '#A54231' },
+  actionRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  chipRow: { flexDirection: 'row', gap: 7, alignItems: 'center' },
+  chip: { paddingHorizontal: 11, paddingVertical: 8, borderRadius: 18, borderWidth: 1, borderColor: '#E1E9E5', backgroundColor: '#fff' },
+  chipSelected: { backgroundColor: GREEN, borderColor: GREEN },
+  chipText: { color: '#62716C', fontSize: 11, fontWeight: '700' },
+  chipTextSelected: { color: '#fff' },
+  colorRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, alignItems: 'center' },
+  colorSwatch: { width: 25, height: 25, borderRadius: 13, borderWidth: 2, borderColor: '#fff' },
+  colorSwatchSelected: { borderColor: '#182321' },
+  summaryRow: { flexDirection: 'row', gap: 8 },
+  summaryCard: { flex: 1, backgroundColor: '#fff', borderRadius: 14, borderWidth: 1, borderColor: '#E4EBE8', padding: 12, gap: 5 },
+  summaryAmount: { color: GREEN, fontSize: 15, fontWeight: '800' },
+  amount: { color: '#182321', fontSize: 12, fontWeight: '800' },
+  accountIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#EFF3F1' },
+  selectedRow: { backgroundColor: '#F2F7EE' },
+  smallButton: { paddingHorizontal: 7, paddingVertical: 5 },
+  smallButtonText: { color: GREEN, fontSize: 10, fontWeight: '800' },
+  notice: { backgroundColor: '#EFF5E9', color: GREEN, borderRadius: 10, padding: 11, fontSize: 12, lineHeight: 17 },
+  destinationRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#EFF3F1' },
+  iconBox: { width: 38, height: 38, borderRadius: 12, backgroundColor: '#E8F2ED', alignItems: 'center', justifyContent: 'center' },
+  segmentRow: { flexDirection: 'row', backgroundColor: '#F0F4F1', padding: 3, borderRadius: 12 },
+  segment: { flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center' },
+  segmentActive: { backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 4 },
+  segmentText: { color: MUTED, fontSize: 11, fontWeight: '700' },
+  segmentTextActive: { color: GREEN },
+  fab: { width: 40, height: 40, borderRadius: 20, backgroundColor: GREEN, alignItems: 'center', justifyContent: 'center' },
+  quickCard: { backgroundColor: '#F5F8F5', padding: 11, borderRadius: 12, gap: 9 },
+  monthStepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
+  stepperText: { color: GREEN, fontSize: 11, fontWeight: '800' },
+  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  calendarCell: { width: '14.2857%', minHeight: 47, padding: 3, alignItems: 'center', justifyContent: 'center' },
+  calendarHeader: { minHeight: 27, color: MUTED, fontSize: 10, fontWeight: '800' },
+  calendarDay: { borderWidth: 1, borderColor: '#EDF2EF', borderRadius: 7 },
+  calendarSelected: { borderColor: GREEN, backgroundColor: '#E8F2ED' },
+  calendarDate: { color: '#182321', fontSize: 10, fontWeight: '700' },
+  calendarIncome: { color: GREEN, fontSize: 8 },
+  calendarExpense: { color: '#A54231', fontSize: 8 },
+  chartWrap: { minHeight: 206, alignItems: 'center', justifyContent: 'center', position: 'relative' },
+  chartCenter: { position: 'absolute', alignItems: 'center', maxWidth: 120 },
+  chartTotal: { color: '#182321', fontSize: 13, fontWeight: '800', textAlign: 'center' },
+  legendDot: { width: 11, height: 11, borderRadius: 6 },
+  progressTrack: { height: 6, backgroundColor: '#E8EEEB', borderRadius: 5, overflow: 'hidden', marginTop: 5 },
+  progressFill: { height: '100%', borderRadius: 5, backgroundColor: GREEN },
+  budgetRow: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#EFF3F1', gap: 5 },
+  alertText: { color: '#A54231' },
+  warnText: { color: '#895B10' },
+  textButton: { alignSelf: 'flex-end', paddingVertical: 3 },
+  textButtonText: { color: '#A54231', fontSize: 10, fontWeight: '700' },
+  settingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#EFF3F1' },
+  toggleText: { color: GREEN, fontSize: 12, fontWeight: '900' },
+  ledgerRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#EFF3F1' },
+  creditText: { color: GREEN },
+});

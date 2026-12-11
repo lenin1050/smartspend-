@@ -1,4 +1,4 @@
-import { ReceiptBill, Transaction } from '../types';
+import { Account, ReceiptBill, Transaction } from '../types';
 import { createSampleReceipt } from '../services/geminiService';
 
 function dayOffset(daysAgo: number): string {
@@ -24,6 +24,8 @@ function transaction(
     type: 'Debit',
     category,
     source: 'SMS',
+    accountId: 'demo-hdfc-account',
+    tags: [],
     isWasteful,
     wastefulReason,
     notes: '',
@@ -45,6 +47,7 @@ function sampleBill(
     id: `receipt-${merchant.toLowerCase().replace(/[^a-z]+/g, '-')}`,
     merchant,
     date,
+    accountId: 'demo-hdfc-account',
     items,
     foodSubtotal,
     nonFoodSubtotal,
@@ -53,7 +56,20 @@ function sampleBill(
   };
 }
 
-export function createDemoData(): { transactions: Transaction[]; receipts: ReceiptBill[] } {
+export function createDemoData(): { accounts: Account[]; transactions: Transaction[]; receipts: ReceiptBill[] } {
+  const accounts: Account[] = [{
+    id: 'demo-hdfc-account',
+    name: 'HDFC Savings (Demo)',
+    group: 'Bank Accounts',
+    openingBalance: 35000,
+    balancePayable: 0,
+    creditLimit: 0,
+    institution: 'HDFC',
+    accountHint: '1042',
+    icon: 'bank-outline',
+    color: '#4267A9',
+    isDefault: false,
+  }];
   const transactions: Transaction[] = [
     transaction('demo-01', 'Swiggy late-night order', 684, 1, 'Food & Dining', true, 'A late-night delivery; planning meals ahead can reduce delivery costs.'),
     transaction('demo-02', 'DMart groceries', 2460, 2, 'Groceries'),
@@ -69,7 +85,7 @@ export function createDemoData(): { transactions: Transaction[]; receipts: Recei
     transaction('demo-12', 'Local pharmacy', 560, 12, 'Other'),
   ];
 
-  const cafe = createSampleReceipt();
+  const cafe = createSampleReceipt('demo-hdfc-account');
   cafe.id = 'receipt-corner-cafe';
   cafe.date = dayOffset(2);
   const market = sampleBill('Green Basket Market', dayOffset(6), [
@@ -84,5 +100,5 @@ export function createDemoData(): { transactions: Transaction[]; receipts: Recei
     transaction('demo-bill-01', cafe.merchant, cafe.total, 2, 'Food & Dining', true, 'This receipt includes premium cafe items flagged for review.'),
     transaction('demo-bill-02', market.merchant, market.total, 6, 'Groceries'),
   );
-  return { transactions, receipts };
+  return { accounts, transactions, receipts };
 }

@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { AppData, Transaction } from '../types';
 import { EMPTY_APP_DATA, loadAppData, saveAppData } from '../services/storage';
 import { createSmsTransaction, parseSmsMessages } from '../services/geminiService';
+import { accountForSms, categoryFromMerchantRules, findDuplicateTransaction } from '../services/financeData';
 import { fetchRecentInboxSms, requestSmsPermissions } from '../services/androidSms';
 import { getPrimarySmsDeduplicationKey, getSmsDeduplicationKeys, isBankTransactionSms, NativeSmsMessage } from '../services/smsSyncTypes';
 
@@ -13,6 +14,9 @@ type SmsMessageTone = 'success' | 'warning' | 'error';
 interface AppDataContextValue {
   data: AppData;
   hydrated: boolean;
+  passcodeUnlocked: boolean;
+  unlockApp: () => void;
+  lockApp: () => void;
   storageMessage: string;
   updateData: (updater: (current: AppData) => AppData) => void;
   smsSyncing: boolean;
@@ -26,6 +30,7 @@ const AppDataContext = createContext<AppDataContextValue | null>(null);
 export function AppDataProvider({ children }: React.PropsWithChildren): React.JSX.Element {
   const [data, setData] = useState<AppData>(EMPTY_APP_DATA);
   const [hydrated, setHydrated] = useState(false);
+  const [passcodeUnlocked, setPasscodeUnlocked] = useState(false);
   const [storageAvailable, setStorageAvailable] = useState(false);
   const [storageMessage, setStorageMessage] = useState('');
   const [smsSyncing, setSmsSyncing] = useState(false);
@@ -33,6 +38,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
   const [smsMessageTone, setSmsMessageTone] = useState<SmsMessageTone>('warning');
   const processedSmsKeys = useRef(new Set<string>());
   const syncInProgress = useRef(false);
+  const dataRef = useRef(data);
 
   const updateData = useCallback((updater: (current: AppData) => AppData) => {
     setData(updater);
@@ -51,6 +57,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
           processedSmsKeys.current = new Set(
             saved.transactions.flatMap((transaction) => transaction.externalId ? [transaction.externalId] : []),
           );
+          setPasscodeUnlocked(!saved.settings.passcodeEnabled);
           setData(saved);
           setStorageAvailable(true);
         }
@@ -66,6 +73,9 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
     };
   }, []);
 
+  const unlockApp = useCallback(() => setPasscodeUnlocked(true), []);
+  const lockApp = useCallback(() => setPasscodeUnlocked(false), []);
+
   useEffect(() => {
     if (!hydrated || !storageAvailable) return;
     const timer = setTimeout(() => {
@@ -77,6 +87,10 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
     }, 120);
     return () => clearTimeout(timer);
   }, [data, hydrated, storageAvailable]);
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const trackSmsMessages = useCallback(async (messages: NativeSmsMessage[]): Promise<number> => {
     const freshMessages: NativeSmsMessage[] = [];
@@ -90,25 +104,47 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
 
     if (!freshMessages.length) return 0;
     try {
-      const parsed = await parseSmsMessages(freshMessages.map((message) => message.body));
+      const currentData = dataRef.current;
+      const parsed = await parseSmsMessages(
+        freshMessages.map((message) => message.body),
+        currentData.merchantRules,
+      );
       const transactions: Transaction[] = parsed.flatMap((item, index) => item.amount > 0
         ? [{
-          ...createSmsTransaction(item),
+          ...createSmsTransaction(
+            {
+              ...item,
+              category: categoryFromMerchantRules(freshMessages[index].body, currentData.merchantRules) ?? item.category,
+            },
+            accountForSms(currentData, freshMessages[index].body),
+          ),
           externalId: getPrimarySmsDeduplicationKey(freshMessages[index]),
         }]
         : []);
+      const seenIds = new Set(currentData.transactions.flatMap((transaction) => transaction.externalId ? [transaction.externalId] : []));
+      const acceptedTransactions: Transaction[] = [];
+      for (const transaction of transactions) {
+        if (!transaction.externalId || seenIds.has(transaction.externalId)) continue;
+        if (findDuplicateTransaction([...currentData.transactions, ...acceptedTransactions], transaction)) continue;
+        seenIds.add(transaction.externalId);
+        acceptedTransactions.push(transaction);
+      }
       updateData((current) => {
         const existingIds = new Set(
           current.transactions.flatMap((transaction) => transaction.externalId ? [transaction.externalId] : []),
         );
-        const newTransactions = transactions.filter(
-          (transaction) => transaction.externalId && !existingIds.has(transaction.externalId),
-        );
+        const newTransactions: Transaction[] = [];
+        for (const transaction of acceptedTransactions) {
+          if (!transaction.externalId || existingIds.has(transaction.externalId)) continue;
+          if (findDuplicateTransaction([...current.transactions, ...newTransactions], transaction)) continue;
+          existingIds.add(transaction.externalId);
+          newTransactions.push(transaction);
+        }
         return newTransactions.length
           ? { ...current, transactions: [...newTransactions, ...current.transactions] }
           : current;
       });
-      return transactions.length;
+      return acceptedTransactions.length;
     } catch (error) {
       for (const message of freshMessages) {
         getSmsDeduplicationKeys(message).forEach((key) => processedSmsKeys.current.delete(key));
@@ -160,13 +196,18 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
   }, [setSmsNotice, trackSmsMessages]);
 
   useEffect(() => {
-    if (hydrated && Platform.OS === 'android') void syncInboxSms();
+    if (!hydrated || Platform.OS !== 'android') return undefined;
+    const timer = setTimeout(() => { void syncInboxSms(); }, 0);
+    return () => clearTimeout(timer);
   }, [hydrated, syncInboxSms]);
 
   const value = useMemo(
     () => ({
       data,
       hydrated,
+      passcodeUnlocked,
+      unlockApp,
+      lockApp,
       storageMessage,
       updateData,
       smsSyncing,
@@ -174,7 +215,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
       smsMessageTone,
       syncInboxSms,
     }),
-    [data, hydrated, storageMessage, updateData, smsSyncing, smsMessage, smsMessageTone, syncInboxSms],
+    [data, hydrated, passcodeUnlocked, unlockApp, lockApp, storageMessage, updateData, smsSyncing, smsMessage, smsMessageTone, syncInboxSms],
   );
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

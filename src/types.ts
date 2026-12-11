@@ -9,8 +9,38 @@ export const CATEGORIES = [
 ] as const;
 
 export type Category = (typeof CATEGORIES)[number];
+export const INCOME_CATEGORIES = ['Salary', 'Freelance', 'Investment', 'Refund', 'Other Income'] as const;
+export type IncomeCategory = (typeof INCOME_CATEGORIES)[number];
+export type CategoryKind = 'Income' | 'Expense';
 export type TransactionSource = 'SMS' | 'Bill Scan' | 'Manual';
 export type TransactionType = 'Debit' | 'Credit';
+export type AccountGroup = 'Cash' | 'Bank Accounts' | 'Cards' | 'UPI / Wallets';
+export type RecurrenceCadence = 'Weekly' | 'Monthly';
+
+export const DEFAULT_ACCOUNT_ID = 'account-cash-default';
+
+export interface Account {
+  id: string;
+  name: string;
+  group: AccountGroup;
+  openingBalance: number;
+  balancePayable: number;
+  creditLimit: number;
+  institution: string;
+  accountHint: string;
+  icon: string;
+  color: string;
+  isDefault: boolean;
+}
+
+export interface AccountTransfer {
+  id: string;
+  fromAccountId: string;
+  toAccountId: string;
+  amount: number;
+  date: string;
+  notes: string;
+}
 
 export interface Transaction {
   id: string;
@@ -18,12 +48,17 @@ export interface Transaction {
   amount: number;
   date: string;
   type: TransactionType;
-  category: Category;
+  category: string;
   source: TransactionSource;
+  accountId: string;
+  tags: string[];
   isWasteful: boolean;
   wastefulReason: string;
   notes: string;
   externalId?: string;
+  isStarred?: boolean;
+  isRecurring?: boolean;
+  recurringBillId?: string;
 }
 
 export interface ReceiptItem {
@@ -38,11 +73,53 @@ export interface ReceiptBill {
   id: string;
   merchant: string;
   date: string;
+  accountId: string;
   items: ReceiptItem[];
   foodSubtotal: number;
   nonFoodSubtotal: number;
   total: number;
   source: 'Bill Scan';
+}
+
+export interface CustomCategory {
+  id: string;
+  name: string;
+  type: CategoryKind;
+  icon: string;
+  color: string;
+}
+
+export interface BudgetCap {
+  id: string;
+  month: string;
+  category: string | null;
+  amount: number;
+}
+
+export interface RecurringBill {
+  id: string;
+  title: string;
+  amount: number;
+  category: string;
+  accountId: string;
+  cadence: RecurrenceCadence;
+  nextDueDate: string;
+  tags: string[];
+  isActive: boolean;
+}
+
+export interface MerchantCategoryRule {
+  id: string;
+  merchant: string;
+  category: string;
+}
+
+export interface AppSettings {
+  defaultAccountId: string;
+  dailyReminderEnabled: boolean;
+  passcodeEnabled: boolean;
+  passcodeSalt: string;
+  passcodeHash: string;
 }
 
 export interface ChatMessage {
@@ -57,7 +134,7 @@ export interface ParsedSms {
   amount: number;
   date: string;
   type: TransactionType;
-  category: Category;
+  category: string;
   isWasteful: boolean;
   wastefulReason: string;
 }
@@ -66,4 +143,12 @@ export interface AppData {
   transactions: Transaction[];
   receipts: ReceiptBill[];
   chatHistory: ChatMessage[];
+  accounts: Account[];
+  transfers: AccountTransfer[];
+  budgets: BudgetCap[];
+  customCategories: CustomCategory[];
+  customTags: string[];
+  merchantRules: MerchantCategoryRule[];
+  recurringBills: RecurringBill[];
+  settings: AppSettings;
 }

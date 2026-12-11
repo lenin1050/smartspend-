@@ -1,26 +1,26 @@
 # SmartSpendAI Appium Mobile E2E Report
 
 - **Mode:** mock (device-only assertions are distinguished from mock validation)
-- **Total:** 312
-- **Passed:** 312
+- **Total:** 316
+- **Passed:** 316
 - **Failed:** 0
 - **Skipped:** 0
 - **Pass rate:** 100.00%
-- **Execution time:** 722 ms
+- **Execution time:** 544 ms
 
 | Test ID | Module | Scenario | Status | Duration (ms) |
 |---|---|---|---|---:|
 | MOB-ML-001 | On-device ML classification | Food SMS/merchant inference variation 1 | Passed | 1 |
-| MOB-ML-002 | On-device ML classification | Food SMS/merchant inference variation 2 | Passed | 1 |
+| MOB-ML-002 | On-device ML classification | Food SMS/merchant inference variation 2 | Passed | 0 |
 | MOB-ML-003 | On-device ML classification | Food SMS/merchant inference variation 3 | Passed | 0 |
-| MOB-ML-004 | On-device ML classification | Food SMS/merchant inference variation 4 | Passed | 0 |
+| MOB-ML-004 | On-device ML classification | Food SMS/merchant inference variation 4 | Passed | 1 |
 | MOB-ML-005 | On-device ML classification | Food SMS/merchant inference variation 5 | Passed | 0 |
 | MOB-ML-006 | On-device ML classification | Food SMS/merchant inference variation 6 | Passed | 0 |
 | MOB-ML-007 | On-device ML classification | Food SMS/merchant inference variation 7 | Passed | 0 |
 | MOB-ML-008 | On-device ML classification | Food SMS/merchant inference variation 8 | Passed | 0 |
 | MOB-ML-009 | On-device ML classification | Food SMS/merchant inference variation 9 | Passed | 0 |
 | MOB-ML-010 | On-device ML classification | Food SMS/merchant inference variation 10 | Passed | 0 |
-| MOB-ML-011 | On-device ML classification | Food SMS/merchant inference variation 11 | Passed | 1 |
+| MOB-ML-011 | On-device ML classification | Food SMS/merchant inference variation 11 | Passed | 0 |
 | MOB-ML-012 | On-device ML classification | Food SMS/merchant inference variation 12 | Passed | 0 |
 | MOB-ML-013 | On-device ML classification | Food SMS/merchant inference variation 13 | Passed | 0 |
 | MOB-ML-014 | On-device ML classification | Food SMS/merchant inference variation 14 | Passed | 0 |
@@ -30,17 +30,17 @@
 | MOB-ML-018 | On-device ML classification | Food SMS/merchant inference variation 18 | Passed | 0 |
 | MOB-ML-019 | On-device ML classification | Food SMS/merchant inference variation 19 | Passed | 0 |
 | MOB-ML-020 | On-device ML classification | Food SMS/merchant inference variation 20 | Passed | 0 |
-| MOB-ML-021 | On-device ML classification | Food SMS/merchant inference variation 21 | Passed | 1 |
+| MOB-ML-021 | On-device ML classification | Food SMS/merchant inference variation 21 | Passed | 0 |
 | MOB-ML-022 | On-device ML classification | Food SMS/merchant inference variation 22 | Passed | 0 |
 | MOB-ML-023 | On-device ML classification | Food SMS/merchant inference variation 23 | Passed | 0 |
 | MOB-ML-024 | On-device ML classification | Food SMS/merchant inference variation 24 | Passed | 0 |
 | MOB-ML-025 | On-device ML classification | Food SMS/merchant inference variation 25 | Passed | 0 |
-| MOB-ML-026 | On-device ML classification | Food SMS/merchant inference variation 26 | Passed | 0 |
+| MOB-ML-026 | On-device ML classification | Food SMS/merchant inference variation 26 | Passed | 1 |
 | MOB-ML-027 | On-device ML classification | Food SMS/merchant inference variation 27 | Passed | 0 |
 | MOB-ML-028 | On-device ML classification | Food SMS/merchant inference variation 28 | Passed | 0 |
 | MOB-ML-029 | On-device ML classification | Food SMS/merchant inference variation 29 | Passed | 0 |
 | MOB-ML-030 | On-device ML classification | Food SMS/merchant inference variation 30 | Passed | 0 |
-| MOB-ML-031 | On-device ML classification | Food SMS/merchant inference variation 31 | Passed | 1 |
+| MOB-ML-031 | On-device ML classification | Food SMS/merchant inference variation 31 | Passed | 0 |
 | MOB-ML-032 | On-device ML classification | Food SMS/merchant inference variation 32 | Passed | 0 |
 | MOB-ML-033 | On-device ML classification | Food SMS/merchant inference variation 33 | Passed | 0 |
 | MOB-ML-034 | On-device ML classification | Food SMS/merchant inference variation 34 | Passed | 0 |
@@ -56,18 +56,18 @@
 | MOB-ML-044 | On-device ML classification | Travel SMS/merchant inference variation 6 | Passed | 0 |
 | MOB-ML-045 | On-device ML classification | Travel SMS/merchant inference variation 7 | Passed | 0 |
 | MOB-ML-046 | On-device ML classification | Travel SMS/merchant inference variation 8 | Passed | 0 |
-| MOB-ML-047 | On-device ML classification | Travel SMS/merchant inference variation 9 | Passed | 1 |
+| MOB-ML-047 | On-device ML classification | Travel SMS/merchant inference variation 9 | Passed | 0 |
 | MOB-ML-048 | On-device ML classification | Travel SMS/merchant inference variation 10 | Passed | 0 |
 | MOB-ML-049 | On-device ML classification | Travel SMS/merchant inference variation 11 | Passed | 0 |
 | MOB-ML-050 | On-device ML classification | Travel SMS/merchant inference variation 12 | Passed | 0 |
 | MOB-ML-051 | On-device ML classification | Travel SMS/merchant inference variation 13 | Passed | 0 |
-| MOB-ML-052 | On-device ML classification | Travel SMS/merchant inference variation 14 | Passed | 0 |
-| MOB-ML-053 | On-device ML classification | Travel SMS/merchant inference variation 15 | Passed | 0 |
+| MOB-ML-052 | On-device ML classification | Travel SMS/merchant inference variation 14 | Passed | 1 |
+| MOB-ML-053 | On-device ML classification | Travel SMS/merchant inference variation 15 | Passed | 1 |
 | MOB-ML-054 | On-device ML classification | Travel SMS/merchant inference variation 16 | Passed | 0 |
 | MOB-ML-055 | On-device ML classification | Travel SMS/merchant inference variation 17 | Passed | 0 |
 | MOB-ML-056 | On-device ML classification | Travel SMS/merchant inference variation 18 | Passed | 0 |
 | MOB-ML-057 | On-device ML classification | Travel SMS/merchant inference variation 19 | Passed | 0 |
-| MOB-ML-058 | On-device ML classification | Travel SMS/merchant inference variation 20 | Passed | 2 |
+| MOB-ML-058 | On-device ML classification | Travel SMS/merchant inference variation 20 | Passed | 0 |
 | MOB-ML-059 | On-device ML classification | Travel SMS/merchant inference variation 21 | Passed | 0 |
 | MOB-ML-060 | On-device ML classification | Travel SMS/merchant inference variation 22 | Passed | 0 |
 | MOB-ML-061 | On-device ML classification | Travel SMS/merchant inference variation 23 | Passed | 0 |
@@ -79,14 +79,14 @@
 | MOB-ML-067 | On-device ML classification | Travel SMS/merchant inference variation 29 | Passed | 0 |
 | MOB-ML-068 | On-device ML classification | Travel SMS/merchant inference variation 30 | Passed | 0 |
 | MOB-ML-069 | On-device ML classification | Travel SMS/merchant inference variation 31 | Passed | 0 |
-| MOB-ML-070 | On-device ML classification | Travel SMS/merchant inference variation 32 | Passed | 0 |
+| MOB-ML-070 | On-device ML classification | Travel SMS/merchant inference variation 32 | Passed | 1 |
 | MOB-ML-071 | On-device ML classification | Travel SMS/merchant inference variation 33 | Passed | 0 |
 | MOB-ML-072 | On-device ML classification | Travel SMS/merchant inference variation 34 | Passed | 0 |
 | MOB-ML-073 | On-device ML classification | Travel SMS/merchant inference variation 35 | Passed | 0 |
 | MOB-ML-074 | On-device ML classification | Travel SMS/merchant inference variation 36 | Passed | 0 |
 | MOB-ML-075 | On-device ML classification | Travel SMS/merchant inference variation 37 | Passed | 0 |
 | MOB-ML-076 | On-device ML classification | Travel SMS/merchant inference variation 38 | Passed | 0 |
-| MOB-ML-077 | On-device ML classification | Bills SMS/merchant inference variation 1 | Passed | 1 |
+| MOB-ML-077 | On-device ML classification | Bills SMS/merchant inference variation 1 | Passed | 0 |
 | MOB-ML-078 | On-device ML classification | Bills SMS/merchant inference variation 2 | Passed | 0 |
 | MOB-ML-079 | On-device ML classification | Bills SMS/merchant inference variation 3 | Passed | 0 |
 | MOB-ML-080 | On-device ML classification | Bills SMS/merchant inference variation 4 | Passed | 0 |
@@ -114,7 +114,7 @@
 | MOB-ML-102 | On-device ML classification | Bills SMS/merchant inference variation 26 | Passed | 0 |
 | MOB-ML-103 | On-device ML classification | Bills SMS/merchant inference variation 27 | Passed | 0 |
 | MOB-ML-104 | On-device ML classification | Bills SMS/merchant inference variation 28 | Passed | 0 |
-| MOB-ML-105 | On-device ML classification | Bills SMS/merchant inference variation 29 | Passed | 1 |
+| MOB-ML-105 | On-device ML classification | Bills SMS/merchant inference variation 29 | Passed | 0 |
 | MOB-ML-106 | On-device ML classification | Bills SMS/merchant inference variation 30 | Passed | 0 |
 | MOB-ML-107 | On-device ML classification | Bills SMS/merchant inference variation 31 | Passed | 0 |
 | MOB-ML-108 | On-device ML classification | Bills SMS/merchant inference variation 32 | Passed | 0 |
@@ -128,7 +128,7 @@
 | MOB-ML-116 | On-device ML classification | Shopping SMS/merchant inference variation 2 | Passed | 0 |
 | MOB-ML-117 | On-device ML classification | Shopping SMS/merchant inference variation 3 | Passed | 0 |
 | MOB-ML-118 | On-device ML classification | Shopping SMS/merchant inference variation 4 | Passed | 0 |
-| MOB-ML-119 | On-device ML classification | Shopping SMS/merchant inference variation 5 | Passed | 0 |
+| MOB-ML-119 | On-device ML classification | Shopping SMS/merchant inference variation 5 | Passed | 1 |
 | MOB-ML-120 | On-device ML classification | Shopping SMS/merchant inference variation 6 | Passed | 0 |
 | MOB-ML-121 | On-device ML classification | Shopping SMS/merchant inference variation 7 | Passed | 0 |
 | MOB-ML-122 | On-device ML classification | Shopping SMS/merchant inference variation 8 | Passed | 0 |
@@ -139,7 +139,7 @@
 | MOB-ML-127 | On-device ML classification | Shopping SMS/merchant inference variation 13 | Passed | 0 |
 | MOB-ML-128 | On-device ML classification | Shopping SMS/merchant inference variation 14 | Passed | 0 |
 | MOB-ML-129 | On-device ML classification | Shopping SMS/merchant inference variation 15 | Passed | 0 |
-| MOB-ML-130 | On-device ML classification | Shopping SMS/merchant inference variation 16 | Passed | 1 |
+| MOB-ML-130 | On-device ML classification | Shopping SMS/merchant inference variation 16 | Passed | 0 |
 | MOB-ML-131 | On-device ML classification | Shopping SMS/merchant inference variation 17 | Passed | 0 |
 | MOB-ML-132 | On-device ML classification | Shopping SMS/merchant inference variation 18 | Passed | 0 |
 | MOB-ML-133 | On-device ML classification | Shopping SMS/merchant inference variation 19 | Passed | 0 |
@@ -182,11 +182,11 @@
 | MOB-ML-170 | On-device ML classification | Health SMS/merchant inference variation 18 | Passed | 0 |
 | MOB-ML-171 | On-device ML classification | Health SMS/merchant inference variation 19 | Passed | 0 |
 | MOB-ML-172 | On-device ML classification | Health SMS/merchant inference variation 20 | Passed | 0 |
-| MOB-ML-173 | On-device ML classification | Health SMS/merchant inference variation 21 | Passed | 1 |
+| MOB-ML-173 | On-device ML classification | Health SMS/merchant inference variation 21 | Passed | 0 |
 | MOB-ML-174 | On-device ML classification | Health SMS/merchant inference variation 22 | Passed | 0 |
 | MOB-ML-175 | On-device ML classification | Health SMS/merchant inference variation 23 | Passed | 0 |
 | MOB-ML-176 | On-device ML classification | Health SMS/merchant inference variation 24 | Passed | 0 |
-| MOB-ML-177 | On-device ML classification | Health SMS/merchant inference variation 25 | Passed | 0 |
+| MOB-ML-177 | On-device ML classification | Health SMS/merchant inference variation 25 | Passed | 1 |
 | MOB-ML-178 | On-device ML classification | Health SMS/merchant inference variation 26 | Passed | 0 |
 | MOB-ML-179 | On-device ML classification | Health SMS/merchant inference variation 27 | Passed | 0 |
 | MOB-ML-180 | On-device ML classification | Health SMS/merchant inference variation 28 | Passed | 0 |
@@ -203,11 +203,11 @@
 | MOB-ML-191 | On-device ML classification | Entertainment SMS/merchant inference variation 1 | Passed | 0 |
 | MOB-ML-192 | On-device ML classification | Entertainment SMS/merchant inference variation 2 | Passed | 0 |
 | MOB-ML-193 | On-device ML classification | Entertainment SMS/merchant inference variation 3 | Passed | 0 |
-| MOB-ML-194 | On-device ML classification | Entertainment SMS/merchant inference variation 4 | Passed | 1 |
+| MOB-ML-194 | On-device ML classification | Entertainment SMS/merchant inference variation 4 | Passed | 0 |
 | MOB-ML-195 | On-device ML classification | Entertainment SMS/merchant inference variation 5 | Passed | 0 |
 | MOB-ML-196 | On-device ML classification | Entertainment SMS/merchant inference variation 6 | Passed | 0 |
 | MOB-ML-197 | On-device ML classification | Entertainment SMS/merchant inference variation 7 | Passed | 0 |
-| MOB-ML-198 | On-device ML classification | Entertainment SMS/merchant inference variation 8 | Passed | 0 |
+| MOB-ML-198 | On-device ML classification | Entertainment SMS/merchant inference variation 8 | Passed | 1 |
 | MOB-ML-199 | On-device ML classification | Entertainment SMS/merchant inference variation 9 | Passed | 0 |
 | MOB-ML-200 | On-device ML classification | Entertainment SMS/merchant inference variation 10 | Passed | 0 |
 | MOB-ML-201 | On-device ML classification | Entertainment SMS/merchant inference variation 11 | Passed | 0 |
@@ -216,7 +216,7 @@
 | MOB-ML-204 | On-device ML classification | Entertainment SMS/merchant inference variation 14 | Passed | 0 |
 | MOB-ML-205 | On-device ML classification | Entertainment SMS/merchant inference variation 15 | Passed | 0 |
 | MOB-ML-206 | On-device ML classification | Entertainment SMS/merchant inference variation 16 | Passed | 0 |
-| MOB-ML-207 | On-device ML classification | Entertainment SMS/merchant inference variation 17 | Passed | 1 |
+| MOB-ML-207 | On-device ML classification | Entertainment SMS/merchant inference variation 17 | Passed | 0 |
 | MOB-ML-208 | On-device ML classification | Entertainment SMS/merchant inference variation 18 | Passed | 0 |
 | MOB-ML-209 | On-device ML classification | Entertainment SMS/merchant inference variation 19 | Passed | 0 |
 | MOB-ML-210 | On-device ML classification | Entertainment SMS/merchant inference variation 20 | Passed | 0 |
@@ -257,7 +257,7 @@
 | MOB-ML-245 | On-device ML classification | Transfer SMS/merchant inference variation 17 | Passed | 0 |
 | MOB-ML-246 | On-device ML classification | Transfer SMS/merchant inference variation 18 | Passed | 0 |
 | MOB-ML-247 | On-device ML classification | Transfer SMS/merchant inference variation 19 | Passed | 0 |
-| MOB-ML-248 | On-device ML classification | Transfer SMS/merchant inference variation 20 | Passed | 1 |
+| MOB-ML-248 | On-device ML classification | Transfer SMS/merchant inference variation 20 | Passed | 0 |
 | MOB-ML-249 | On-device ML classification | Transfer SMS/merchant inference variation 21 | Passed | 0 |
 | MOB-ML-250 | On-device ML classification | Transfer SMS/merchant inference variation 22 | Passed | 0 |
 | MOB-ML-251 | On-device ML classification | Transfer SMS/merchant inference variation 23 | Passed | 0 |
@@ -268,7 +268,7 @@
 | MOB-ML-256 | On-device ML classification | Transfer SMS/merchant inference variation 28 | Passed | 0 |
 | MOB-ML-257 | On-device ML classification | Transfer SMS/merchant inference variation 29 | Passed | 0 |
 | MOB-ML-258 | On-device ML classification | Transfer SMS/merchant inference variation 30 | Passed | 0 |
-| MOB-ML-259 | On-device ML classification | Transfer SMS/merchant inference variation 31 | Passed | 0 |
+| MOB-ML-259 | On-device ML classification | Transfer SMS/merchant inference variation 31 | Passed | 1 |
 | MOB-ML-260 | On-device ML classification | Transfer SMS/merchant inference variation 32 | Passed | 0 |
 | MOB-ML-261 | On-device ML classification | Transfer SMS/merchant inference variation 33 | Passed | 0 |
 | MOB-ML-262 | On-device ML classification | Transfer SMS/merchant inference variation 34 | Passed | 0 |
@@ -305,7 +305,7 @@
 | MOB-ML-293 | On-device ML classification | Other SMS/merchant inference variation 27 | Passed | 0 |
 | MOB-ML-294 | On-device ML classification | Other SMS/merchant inference variation 28 | Passed | 0 |
 | MOB-ML-295 | On-device ML classification | Other SMS/merchant inference variation 29 | Passed | 0 |
-| MOB-ML-296 | On-device ML classification | Other SMS/merchant inference variation 30 | Passed | 1 |
+| MOB-ML-296 | On-device ML classification | Other SMS/merchant inference variation 30 | Passed | 0 |
 | MOB-ML-297 | On-device ML classification | Other SMS/merchant inference variation 31 | Passed | 0 |
 | MOB-ML-298 | On-device ML classification | Other SMS/merchant inference variation 32 | Passed | 0 |
 | MOB-ML-299 | On-device ML classification | Other SMS/merchant inference variation 33 | Passed | 0 |
@@ -314,7 +314,7 @@
 | MOB-ML-302 | On-device ML classification | Other SMS/merchant inference variation 36 | Passed | 0 |
 | MOB-ML-303 | On-device ML classification | Other SMS/merchant inference variation 37 | Passed | 0 |
 | MOB-ML-304 | On-device ML classification | Other SMS/merchant inference variation 38 | Passed | 0 |
-| MOB-MOCK-001 | App launch | Mobile mock validation: App launch | Passed (Mock) | 1 |
+| MOB-MOCK-001 | App launch | Mobile mock validation: App launch | Passed (Mock) | 0 |
 | MOB-MOCK-002 | Runtime permissions | Mobile mock validation: Runtime permissions | Passed (Mock) | 0 |
 | MOB-MOCK-003 | 200 SMS inbox sync | Mobile mock validation: 200 SMS inbox sync | Passed (Mock) | 0 |
 | MOB-MOCK-004 | Offline ML classification | Mobile mock validation: Offline ML classification | Passed (Mock) | 1 |
@@ -322,3 +322,7 @@
 | MOB-MOCK-006 | Encrypted local persistence | Mobile mock validation: Encrypted local persistence | Passed (Mock) | 0 |
 | MOB-MOCK-007 | Airplane-mode resilience | Mobile mock validation: Airplane-mode resilience | Passed (Mock) | 0 |
 | MOB-MOCK-008 | Web fallback | Mobile mock validation: Web fallback | Passed (Mock) | 0 |
+| MOB-MOCK-009 | Account tagging | Mobile mock validation: Account tagging | Passed (Mock) | 0 |
+| MOB-MOCK-010 | Offline backup | Mobile mock validation: Offline backup | Passed (Mock) | 0 |
+| MOB-MOCK-011 | Privacy lock | Mobile mock validation: Privacy lock | Passed (Mock) | 0 |
+| MOB-MOCK-012 | Calendar & budgets | Mobile mock validation: Calendar & budgets | Passed (Mock) | 0 |

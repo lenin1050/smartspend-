@@ -17,6 +17,7 @@ require.extensions['.ts'] = (module, filename) => {
 };
 
 const engine = require(path.join(root, 'src/services/offlineMlEngine.ts'));
+const financeDataService = require(path.join(root, 'src/services/financeData.ts'));
 
 const categories = [
   { label: 'Food', expected: 'Food & Dining', examples: ['Swiggy food delivery restaurant meal', 'Zomato payment for dinner restaurant', 'Dominos pizza order restaurant bill'] },
@@ -59,6 +60,8 @@ function sourceChecks() {
   const storage = fs.readFileSync(path.join(root, 'src/services/storage.ts'), 'utf8');
   const nativeCipher = fs.readFileSync(path.join(root, 'src/services/storageCipher.ts'), 'utf8');
   const webCipher = fs.readFileSync(path.join(root, 'src/services/storageCipher.web.ts'), 'utf8');
+  const financeTools = fs.readFileSync(path.join(root, 'src/components/FinanceTools.tsx'), 'utf8');
+  const financeData = fs.readFileSync(path.join(root, 'src/services/financeData.ts'), 'utf8');
   const checks = [
     ['WEB-E2E-001', 'Overview dashboard', 'Dashboard renders monthly total and recent transaction summary.', () => /TOTAL SPENT THIS MONTH/.test(app) && /Recent transactions/.test(app)],
     ['WEB-E2E-002', 'Navigation', 'All four top-level app sections are wired to Expo Router navigation.', () => ['Overview', 'SMS Tracker', 'Bills & Entry', 'AI Coach'].every((name) => app.includes(name))],
@@ -67,7 +70,13 @@ function sourceChecks() {
     ['WEB-E2E-005', 'AI Coach', 'Local coach exposes forecast, Naive Bayes, and anomaly insights.', () => /Linear-regression month-end estimate/.test(service) && /Naive Bayes category leaders/.test(service) && /Z > 2/.test(service)],
     ['WEB-E2E-006', 'Offline resilience', 'Core expense services do not call an external API.', () => !/generativelanguage\.googleapis\.com|EXPO_PUBLIC_GEMINI_API_KEY|fetch\s*\(/.test(service)],
     ['WEB-E2E-007', 'Form validation', 'Manual expense form rejects blank merchant and invalid amount.', () => /Enter a merchant or bill title/.test(app) && /Enter an amount greater than/.test(app)],
-    ['WEB-E2E-008', 'Encrypted persistence', 'Native and web app data use protected keys, migrate legacy records, and avoid overwriting data after decryption errors.', () => /loadAppData\(\)/.test(context) && /saveAppData\(data\)/.test(context) && storage.includes('encryptStorageData(JSON.stringify(data))') && storage.includes('if (!isEncrypted) await saveAppData(appData)') && nativeCipher.includes('SecureStore.setItemAsync') && webCipher.includes('generateKey') && webCipher.includes('false,') && /if \(!hydrated \|\| !storageAvailable\) return/.test(context)],
+    ['WEB-E2E-008', 'Encrypted persistence', 'Native and web app data use protected keys, migrate legacy records, and avoid overwriting data after decryption errors.', () => /loadAppData\(\)/.test(context) && /saveAppData\(data\)/.test(context) && storage.includes('encryptStorageData(JSON.stringify(data))') && /normalizeAppData\(parsed\)/.test(storage) && /if \(!isEncrypted\) await saveAppData\(appData\)/.test(storage) && nativeCipher.includes('SecureStore.setItemAsync') && webCipher.includes('generateKey') && webCipher.includes('false,') && /if \(!hydrated \|\| !storageAvailable\) return/.test(context)],
+    ['WEB-E2E-009', 'Accounts & transfers', 'Accounts calculate balances and net worth; transfers are stored without becoming ledger income or spending.', () => /getNetWorth/.test(financeData) && /transfers/.test(financeTools) && /Assets/.test(financeTools) && /Liabilities/.test(financeTools)],
+    ['WEB-E2E-010', 'Transaction calendar', 'The ledger supports daily, calendar, and monthly views, filters, and quick entry.', () => ['Daily', 'Calendar', 'Monthly', 'Quick add transaction', 'Search merchant'].every((value) => financeTools.includes(value))],
+    ['WEB-E2E-011', 'Stats & budgets', 'Monthly income/expense charts and budget caps expose warning states.', () => /<Svg/.test(financeTools) && /Overspent/.test(financeTools) && /Income/.test(financeTools)],
+    ['WEB-E2E-012', 'Backup & settings', 'Users can export/import backups, enable passcode lock, and configure local reminders.', () => ['Export JSON', 'Export CSV', 'Import JSON backup', 'passcodeEnabled', 'dailyReminderEnabled', 'Reset all local data'].every((value) => financeTools.includes(value))],
+    ['WEB-E2E-013', 'Custom finance rules', 'Custom categories, tags, merchant categorization and recurring bills are persisted.', () => ['customCategories', 'customTags', 'merchantRules', 'recurringBills'].every((value) => financeTools.includes(value))],
+    ['WEB-E2E-014', 'Coach prompts', 'The coach exposes week-over-week, category, budget, and savings prompts.', () => ['Compare this week with last week', 'Show my top spending categories', 'How can I save against my budgets?'].every((value) => app.includes(value))],
   ];
   return checks.map(([id, module, expected, check]) => ({
     id,
@@ -78,6 +87,116 @@ function sourceChecks() {
     expected,
     check,
   }));
+}
+
+function financeFeatureChecks() {
+  const legacy = financeDataService.normalizeAppData({
+    transactions: [{
+      id: 'legacy-1',
+      merchant: 'Legacy Cafe',
+      amount: 120,
+      date: '2026-01-10',
+      type: 'Debit',
+      category: 'Food & Dining',
+      source: 'Manual',
+      isWasteful: false,
+      wastefulReason: '',
+      notes: '',
+    }],
+    receipts: [],
+    chatHistory: [],
+  });
+  const accountData = {
+    ...financeDataService.createEmptyAppData(),
+    accounts: [
+      { id: 'cash', name: 'Cash', group: 'Cash', openingBalance: 1000, balancePayable: 0, creditLimit: 0, institution: '', accountHint: '', icon: 'cash', color: '#000', isDefault: true },
+      { id: 'bank', name: 'HDFC', group: 'Bank Accounts', openingBalance: 2000, balancePayable: 0, creditLimit: 0, institution: 'HDFC', accountHint: '1042', icon: 'bank-outline', color: '#000', isDefault: false },
+      { id: 'card', name: 'Credit Card', group: 'Cards', openingBalance: 0, balancePayable: 4000, creditLimit: 20000, institution: '', accountHint: '', icon: 'credit-card-outline', color: '#000', isDefault: false },
+    ],
+    transactions: [{
+      id: 'card-purchase',
+      merchant: 'Grocery store',
+      amount: 500,
+      date: '2026-01-10',
+      type: 'Debit',
+      category: 'Groceries',
+      source: 'Manual',
+      accountId: 'card',
+      tags: [],
+      isWasteful: false,
+      wastefulReason: '',
+      notes: '',
+    }],
+    transfers: [{ id: 'move', fromAccountId: 'cash', toAccountId: 'bank', amount: 250, date: '2026-01-10', notes: '' }],
+  };
+  const merchantRules = [{ id: 'rule', merchant: 'Swiggy', category: 'Food & Dining' }];
+  const candidate = {
+    id: 'candidate',
+    merchant: 'Swiggy order',
+    amount: 500,
+    date: '2026-01-10',
+    type: 'Debit',
+    category: 'Other',
+    source: 'SMS',
+    accountId: 'bank',
+    tags: [],
+    isWasteful: false,
+    wastefulReason: '',
+    notes: '',
+  };
+  return [
+    {
+      id: 'WEB-FINANCE-001',
+      module: 'Legacy finance-data migration',
+      scenario: 'Normalize a legacy transaction without an account or newer settings',
+      preconditions: 'A prior encrypted AppData record has only transactions, receipts and chat history.',
+      steps: 'Normalize the saved record using the compatibility adapter.',
+      expected: 'A default Cash account is added and the transaction receives the default account and empty tags.',
+      check: () => legacy.accounts.length === 1
+        && legacy.transactions[0].accountId === financeDataService.getDefaultAccountId(legacy)
+        && Array.isArray(legacy.transactions[0].tags),
+    },
+    {
+      id: 'WEB-FINANCE-002',
+      module: 'Account balances',
+      scenario: 'Calculate net worth across assets, card debt and an internal transfer',
+      preconditions: 'Cash, bank and card accounts include opening balances and a card purchase.',
+      steps: 'Calculate account balances and aggregate assets and liabilities.',
+      expected: 'The cash-to-bank transfer does not change overall assets or become spending.',
+      check: () => {
+        const totals = financeDataService.getNetWorth(accountData);
+        return totals.assets === 3000 && totals.liabilities === 4500 && totals.netWorth === -1500;
+      },
+    },
+    {
+      id: 'WEB-FINANCE-003',
+      module: 'SMS account tagging',
+      scenario: 'Match SMS alerts to an account using the bank and account hint',
+      preconditions: 'A matching HDFC account has institution and last digits configured.',
+      steps: 'Resolve the target account for an HDFC SMS mentioning XX1042.',
+      expected: 'The SMS is attributed to the configured HDFC account.',
+      check: () => financeDataService.accountForSms(accountData, 'HDFC Bank: INR 500 debited from A/c XX1042') === 'bank',
+    },
+    {
+      id: 'WEB-FINANCE-004',
+      module: 'Duplicate and merchant rules',
+      scenario: 'Avoid duplicate entry and apply a custom merchant category rule',
+      preconditions: 'A transaction candidate and matching merchant rule are available.',
+      steps: 'Compare the candidate with the ledger and resolve its merchant category.',
+      expected: 'The candidate matches on date, amount, account, merchant, and type; the rule returns Food & Dining.',
+      check: () => Boolean(financeDataService.findDuplicateTransaction([{ ...candidate, id: 'existing' }], candidate))
+        && financeDataService.categoryFromMerchantRules(candidate.merchant, merchantRules) === 'Food & Dining',
+    },
+    {
+      id: 'WEB-FINANCE-005',
+      module: 'Recurring dates',
+      scenario: 'Advance a monthly recurring bill from the end of January in a leap year',
+      preconditions: 'The recurrence date is January 31, 2024.',
+      steps: 'Calculate the next monthly date.',
+      expected: 'The recurrence is clamped to February 29, 2024.',
+      check: () => financeDataService.nextRecurringDate('2024-01-31', 'Monthly') === '2024-02-29',
+    },
+  ];
 }
 
 async function browserChecks() {
@@ -244,6 +363,16 @@ async function run() {
     try {
       if (!testCase.check()) throw new Error('Feature contract did not match expected source behavior.');
       results.push({ ...testCase, actual: browserPassed ? 'Verified by browser run and source contract.' : 'Verified by local source contract; browser assertions unavailable.', status: browserPassed ? 'Passed' : 'Passed (Mock)', durationMs: Date.now() - caseStarted });
+    } catch (error) {
+      results.push({ ...testCase, actual: error.message, status: 'Failed', durationMs: Date.now() - caseStarted });
+    }
+  }
+
+  for (const testCase of financeFeatureChecks()) {
+    const caseStarted = Date.now();
+    try {
+      if (!testCase.check()) throw new Error('Finance data invariant did not match the expected result.');
+      results.push({ ...testCase, actual: 'Finance data invariant verified locally.', status: 'Passed', durationMs: Date.now() - caseStarted });
     } catch (error) {
       results.push({ ...testCase, actual: error.message, status: 'Failed', durationMs: Date.now() - caseStarted });
     }

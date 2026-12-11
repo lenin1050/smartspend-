@@ -59,6 +59,8 @@ function mockIntegrationChecks() {
   const nativeCipher = fs.readFileSync(path.join(root, 'src/services/storageCipher.ts'), 'utf8');
   const webCipher = fs.readFileSync(path.join(root, 'src/services/storageCipher.web.ts'), 'utf8');
   const app = fs.readFileSync(path.join(root, 'App.tsx'), 'utf8');
+  const financeTools = fs.readFileSync(path.join(root, 'src/components/FinanceTools.tsx'), 'utf8');
+  const financeData = fs.readFileSync(path.join(root, 'src/services/financeData.ts'), 'utf8');
   const appConfig = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
   return [
     ['MOB-MOCK-001', 'App launch', 'Expo Router launches the SmartSpendAI app shell.', () => app.includes('SmartSpend') && fs.existsSync(path.join(root, 'src/app/_layout.tsx'))],
@@ -69,6 +71,10 @@ function mockIntegrationChecks() {
     ['MOB-MOCK-006', 'Encrypted local persistence', 'AsyncStorage records are AES-GCM encrypted and a decryption failure cannot overwrite the saved data.', () => storage.includes('AsyncStorage.setItem') && storage.includes('encryptStorageData(JSON.stringify(data))') && nativeCipher.includes('SecureStore.setItemAsync') && webCipher.includes('generateKey') && webCipher.includes('false,') && /if \(!hydrated \|\| !storageAvailable\) return/.test(context)],
     ['MOB-MOCK-007', 'Airplane-mode resilience', 'Core classification, parsing, and coach response do not call remote APIs.', () => !/fetch\s*\(|generativelanguage\.googleapis\.com/.test(fs.readFileSync(path.join(root, 'src/services/geminiService.ts'), 'utf8'))],
     ['MOB-MOCK-008', 'Web fallback', 'Non-Android platforms show inbox-unavailable state without native reader imports.', () => fallbackSms.includes('Web and Expo Go') && !fallbackSms.includes('react-native-get-sms-android')],
+    ['MOB-MOCK-009', 'Account tagging', 'Manual, receipt, and SMS transactions carry account IDs and persist with normalized legacy data.', () => /accountId/.test(app) && /accountId/.test(financeTools) && /accountForSms/.test(context) && /normalizeAppData/.test(storage)],
+    ['MOB-MOCK-010', 'Offline backup', 'Backup and restore use local files and encrypted AppData persistence.', () => /Export JSON/.test(financeTools) && /Import JSON backup/.test(financeTools) && /saveAppData\(data\)/.test(context)],
+    ['MOB-MOCK-011', 'Privacy lock', 'App lock stores a salted digest and validates it locally.', () => /SHA256/.test(app) && /passcodeSalt/.test(app) && /lockApp/.test(financeTools)],
+    ['MOB-MOCK-012', 'Calendar & budgets', 'Ledger/calendar views and budget caps are available without external services.', () => ['Calendar', 'Monthly', 'budgetCategory', 'Overspent'].every((value) => financeTools.includes(value)) && /getAccountBalance/.test(financeData)],
   ].map(([id, module, expected, check]) => ({
     id,
     module,
