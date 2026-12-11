@@ -767,7 +767,10 @@ export function FinanceTools({
             <Circle cx="70" cy="70" r="58" fill="none" stroke="#E8EEEB" strokeWidth="18" />
             {chart.map((segment) => <Circle key={segment.category} cx="70" cy="70" r="58" fill="none" stroke={segment.color} strokeWidth="18" strokeDasharray={`${segment.length} ${circumference - segment.length}`} strokeDashoffset={-segment.offset} transform="rotate(-90 70 70)" />)}
           </Svg>
-          <View style={styles.chartCenter}>          <Text style={styles.muted}>{statsType}</Text><Text style={styles.chartTotal}>{formatInr(total)}</Text></View>
+          <View style={styles.chartCenter}>
+            <Text style={styles.muted}>{statsType}</Text>
+            <Text style={styles.chartTotal}>{formatInr(total)}</Text>
+          </View>
         </View>
         <Heading title="Category breakdown" subtitle={`${rows.length} categories · share of ${statsType.toLowerCase()} total`} />
         {rows.map(([category, amount], index) => <Pressable key={category} onPress={() => setStatsCategory(statsCategory === category ? '' : category)} style={[styles.itemRow, statsCategory === category && styles.selectedRow]}><View style={[styles.legendDot, { backgroundColor: COLORS[index % COLORS.length] }]} /><View style={styles.grow}><Text style={styles.title}>{category}</Text><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${total ? Math.min(100, amount / total * 100) : 0}%`, backgroundColor: COLORS[index % COLORS.length] }]} /></View></View><View><Text style={styles.amount}>{formatInr(amount)}</Text><Text style={styles.muted}>{total ? Math.round(amount / total * 100) : 0}%</Text></View></Pressable>)}

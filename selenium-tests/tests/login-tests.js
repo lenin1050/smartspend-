@@ -53,6 +53,94 @@ function buildCases() {
   return cases;
 }
 
+function findRawNativeTextChildren() {
+  const configPath = ts.findConfigFile(root, ts.sys.fileExists, 'tsconfig.json');
+  if (!configPath) throw new Error('Could not locate tsconfig.json for JSX text validation.');
+  const config = ts.readConfigFile(configPath, ts.sys.readFile);
+  if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'));
+  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
+  const program = ts.createProgram(parsed.fileNames, parsed.options);
+  const checker = program.getTypeChecker();
+  const nativeContainers = new Set([
+    'View',
+    'SafeAreaView',
+    'ScrollView',
+    'KeyboardAvoidingView',
+    'Pressable',
+    'TextInput',
+    'Modal',
+    'ImageBackground',
+    'TouchableOpacity',
+    'TouchableHighlight',
+    'Svg',
+  ]);
+  const findings = [];
+
+  function isInNativeContainer(node) {
+    for (let parent = ts.isJsxElement(node) ? node : node.parent; parent; parent = parent.parent) {
+      if (!ts.isJsxElement(parent)) continue;
+      const name = parent.openingElement.tagName.getText(parent.getSourceFile());
+      if (name === 'Text') return false;
+      if (nativeContainers.has(name)) return true;
+    }
+    return false;
+  }
+
+  function findInnermostJsxElement(node, start, end, current) {
+    if (ts.isJsxElement(node) && node.getStart() <= start && node.end >= end) {
+      if (!current || node.end - node.getStart() < current.end - current.getStart()) current = node;
+    }
+    ts.forEachChild(node, (child) => {
+      current = findInnermostJsxElement(child, start, end, current);
+    });
+    return current;
+  }
+
+  function inspect(node, sourceFile) {
+    if (ts.isJsxText(node) && node.text.trim() && isInNativeContainer(node)) {
+      const location = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+      findings.push(`${sourceFile.fileName}:${location.line + 1} raw text ${JSON.stringify(node.text.trim())}`);
+    }
+
+    if (
+      ts.isJsxExpression(node)
+      && node.expression
+      && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))
+      && isInNativeContainer(node)
+    ) {
+      const type = checker.getTypeAtLocation(node.expression);
+      const members = type.isUnion() ? type.types : [type];
+      if (members.some((member) => (member.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike)) !== 0)) {
+        const location = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+        findings.push(`${sourceFile.fileName}:${location.line + 1} raw expression ${node.expression.getText(sourceFile)}`);
+      }
+    }
+
+    ts.forEachChild(node, (child) => inspect(child, sourceFile));
+  }
+
+  for (const sourceFile of program.getSourceFiles()) {
+    const filePath = path.resolve(sourceFile.fileName);
+    if (
+      sourceFile.isDeclarationFile
+      || (filePath !== path.resolve(root, 'App.tsx') && !filePath.startsWith(`${path.resolve(root, 'src')}${path.sep}`))
+      || !/\.tsx?$/.test(sourceFile.fileName)
+    ) continue;
+    inspect(sourceFile, sourceFile);
+    const rawWhitespace = />[ \t]{2,}</g;
+    let match;
+    while ((match = rawWhitespace.exec(sourceFile.text)) !== null) {
+      const containingElement = findInnermostJsxElement(sourceFile, match.index, match.index + match[0].length, null);
+      if (containingElement && isInNativeContainer(containingElement)) {
+        const location = sourceFile.getLineAndCharacterOfPosition(match.index);
+        findings.push(`${sourceFile.fileName}:${location.line + 1} raw whitespace between JSX elements`);
+      }
+    }
+  }
+
+  return findings;
+}
+
 function sourceChecks() {
   const app = fs.readFileSync(path.join(root, 'App.tsx'), 'utf8');
   const context = fs.readFileSync(path.join(root, 'src/context/AppDataContext.tsx'), 'utf8');
@@ -79,6 +167,7 @@ function sourceChecks() {
     ['WEB-E2E-014', 'Coach prompts', 'The coach exposes week-over-week, category, budget, and savings prompts.', () => ['Compare this week with last week', 'Show my top spending categories', 'How can I save against my budgets?'].every((value) => app.includes(value))],
     ['WEB-E2E-015', 'Overview quick access', 'Overview shows one-tap Transactions and Stats cards with live daily, monthly, income, and category metrics.', () => ['Open transactions', 'Open stats', 'totals.todayExpense', 'totals.total', 'totals.income', 'totals.topCategory'].every((value) => app.includes(value))],
     ['WEB-E2E-016', 'Overview quick add', 'Overview quick add uses shared normalized manual transactions, supports categories/accounts and clears fields after success.', () => ['Quick add amount in INR', 'Expense', 'Income', 'quickAddCategories', 'selectedQuickAddAccountId', 'quickAddNote', 'source: \'Manual\'', 'addTransaction(transaction)', 'setQuickAddAmount(\'\')', 'setQuickAddNote(\'\')'].every((value) => app.includes(value))],
+    ['WEB-E2E-017', 'Native text rendering', 'App.tsx and src do not render raw strings or numbers inside native containers outside Text.', () => findRawNativeTextChildren().length === 0],
   ];
   return checks.map(([id, module, expected, check]) => ({
     id,
