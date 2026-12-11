@@ -107,7 +107,7 @@ jobs:
           python -m pip install --disable-pip-version-check semgrep
           semgrep scan --config auto --json --output semgrep.json
       - name: Install Trivy
-        uses: aquasecurity/setup-trivy@v0.2.3
+        uses: aquasecurity/setup-trivy@v0.2.2
         continue-on-error: true
       - name: Run Trivy filesystem scan
         continue-on-error: true
