@@ -150,6 +150,8 @@ function sourceChecks() {
   const webCipher = fs.readFileSync(path.join(root, 'src/services/storageCipher.web.ts'), 'utf8');
   const financeTools = fs.readFileSync(path.join(root, 'src/components/FinanceTools.tsx'), 'utf8');
   const financeData = fs.readFileSync(path.join(root, 'src/services/financeData.ts'), 'utf8');
+  const themeProvider = fs.readFileSync(path.join(root, 'src/theme/ThemeProvider.tsx'), 'utf8');
+  const appConfig = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
   const checks = [
     ['WEB-E2E-001', 'Overview dashboard', 'Dashboard renders monthly total and recent transaction summary.', () => /TOTAL SPENT THIS MONTH/.test(app) && /Recent transactions/.test(app)],
     ['WEB-E2E-002', 'Navigation', 'Primary navigation exposes Overview, Transactions, Stats, SMS, Bills, AI Coach, and More.', () => ['Overview', 'Transactions', 'Stats', 'SMS Tracker', 'Bills & Entry', 'AI Coach', 'More'].every((name) => app.includes(name)) && ["href: '/(tabs)/transactions'", "href: '/(tabs)/stats'"].every((href) => app.includes(href))],
@@ -168,12 +170,13 @@ function sourceChecks() {
     ['WEB-E2E-015', 'Overview quick access', 'Overview shows one-tap Transactions and Stats cards with live daily, monthly, income, and category metrics.', () => ['Open transactions', 'Open stats', 'totals.todayExpense', 'totals.total', 'totals.income', 'totals.topCategory'].every((value) => app.includes(value))],
     ['WEB-E2E-016', 'Overview quick add', 'Overview quick add uses shared normalized manual transactions, supports categories/accounts and clears fields after success.', () => ['Quick add amount in INR', 'Expense', 'Income', 'quickAddCategories', 'selectedQuickAddAccountId', 'quickAddNote', 'source: \'Manual\'', 'addTransaction(transaction)', 'setQuickAddAmount(\'\')', 'setQuickAddNote(\'\')'].every((value) => app.includes(value))],
     ['WEB-E2E-017', 'Native text rendering', 'App.tsx and src do not render raw strings or numbers inside native containers outside Text.', () => findRawNativeTextChildren().length === 0],
+    ['WEB-E2E-018', 'Theme and branding', 'Trackyo branding and the persisted light/dark theme are configured.', () => appConfig.expo.name === 'Trackyo' && appConfig.expo.slug === 'trackyo' && appConfig.expo.web.name === 'Trackyo' && fs.existsSync(path.join(root, 'assets/trackyo-logo.png')) && themeProvider.includes('settings.themeMode') && financeTools.includes("['light', 'dark']") && financeTools.includes('setMode(themeMode)')],
   ];
   return checks.map(([id, module, expected, check]) => ({
     id,
     module,
     scenario: `Web smoke: ${module}`,
-    preconditions: 'SmartSpendAI source and local web build are available.',
+    preconditions: 'Trackyo source and local web build are available.',
     steps: 'Inspect the rendered app or verify the route wiring and local feature contract.',
     expected,
     check,
@@ -365,7 +368,7 @@ async function browserChecks() {
       await waitForText('Swiggy late-night order');
       return 'Stored payload is ciphertext; origin database contains a non-extractable AES key.';
     });
-    await check('WEB-BROWSER-003', 'Navigation', 'Open SMS Tracker', 'SmartSpendAI web app is open.', 'Select the SMS Tracker navigation item.', 'SMS Tracker form is visible.', async () => {
+    await check('WEB-BROWSER-003', 'Navigation', 'Open SMS Tracker', 'Trackyo web app is open.', 'Select the SMS Tracker navigation item.', 'SMS Tracker form is visible.', async () => {
       await clickText('SMS Tracker');
       await waitForText('Parse & Track SMS');
       return 'SMS Tracker form loaded.';

@@ -18,6 +18,8 @@ import {
   normalizeAppData,
 } from '../services/financeData';
 import { formatInr } from '../services/geminiService';
+import { useTheme } from '../theme/ThemeProvider';
+import type { ThemePalette } from '../theme/palette';
 import {
   Account,
   AccountGroup,
@@ -36,7 +38,7 @@ export type FinanceToolScreen = 'more' | 'accounts' | 'transactions' | 'stats' |
 export type FinanceToolTarget = Exclude<FinanceToolScreen, 'more'>;
 
 const GROUPS: AccountGroup[] = ['Cash', 'Bank Accounts', 'Cards', 'UPI / Wallets'];
-const COLORS = ['#183F33', '#88B850', '#E4A747', '#5D7EBC', '#BA6C8A', '#619B9E', '#9477B5', '#C97943'];
+const CHART_COLORS = ['#183F33', '#88B850', '#E4A747', '#5D7EBC', '#BA6C8A', '#619B9E', '#9477B5', '#C97943'];
 const CATEGORY_ICONS = ['tag-outline', 'heart-outline', 'briefcase-outline', 'home-outline', 'school-outline', 'medical-bag', 'airplane', 'shopping-outline'];
 const TODAY_DATE = new Date();
 const TODAY = `${TODAY_DATE.getFullYear()}-${String(TODAY_DATE.getMonth() + 1).padStart(2, '0')}-${String(TODAY_DATE.getDate()).padStart(2, '0')}`;
@@ -79,6 +81,20 @@ export function FinanceTools({
   screen: FinanceToolScreen;
   onNavigate: (target: FinanceToolTarget) => void;
 }): React.JSX.Element {
+  const { mode, colors, setMode } = useTheme();
+  const GREEN = colors.green;
+  const MUTED = colors.muted;
+  const INK = colors.ink;
+  const SURFACE = colors.surface;
+  const SUBTLE_SURFACE = colors.subtleSurface;
+  const BORDER = colors.line;
+  const DIVIDER = colors.divider;
+  const GREEN_SOFT = colors.greenSoft;
+  const DANGER = colors.expense;
+  const DANGER_SOFT = colors.expenseSoft;
+  const WARNING = colors.warning;
+  const WARNING_SOFT = colors.warningSoft;
+  const styles = useFinanceStyles(colors);
   const { data, updateData, lockApp } = useAppData();
   const [notice, setNotice] = useState('');
   const [accountName, setAccountName] = useState('');
@@ -114,7 +130,7 @@ export function FinanceTools({
   const [categoryName, setCategoryName] = useState('');
   const [categoryKind, setCategoryKind] = useState<CategoryKind>('Expense');
   const [categoryIcon, setCategoryIcon] = useState('tag-outline');
-  const [categoryColor, setCategoryColor] = useState(COLORS[1]);
+  const [categoryColor, setCategoryColor] = useState(CHART_COLORS[1]);
   const [editingCategoryId, setEditingCategoryId] = useState('');
   const [tagDraft, setTagDraft] = useState('');
   const [ruleMerchant, setRuleMerchant] = useState('');
@@ -179,7 +195,7 @@ export function FinanceTools({
       institution: institution.trim(),
       accountHint: accountHint.replace(/\D/g, '').slice(-6),
       icon: accountGroup === 'Cards' ? 'credit-card-outline' : accountGroup === 'Cash' ? 'cash' : 'bank-outline',
-      color: COLORS[data.accounts.length % COLORS.length],
+      color: CHART_COLORS[data.accounts.length % CHART_COLORS.length],
       isDefault: false,
     };
     updateData((current) => ({
@@ -374,7 +390,7 @@ export function FinanceTools({
     setCategoryName('');
     setEditingCategoryId('');
     setCategoryIcon('tag-outline');
-    setCategoryColor(COLORS[1]);
+    setCategoryColor(CHART_COLORS[1]);
     setNotice('Custom category saved.');
   }
 
@@ -512,7 +528,7 @@ export function FinanceTools({
       }
       const decoded: unknown = JSON.parse(content);
       if (!isRecord(decoded) || decoded.format !== 'SmartSpendAI' || decoded.version !== 1 || !isRecord(decoded.data)) {
-        throw new Error('This is not a supported SmartSpendAI JSON backup.');
+        throw new Error('This is not a supported Trackyo JSON backup.');
       }
       const backupData = decoded.data;
       const requiredArrays = ['transactions', 'receipts', 'chatHistory', 'accounts', 'transfers', 'budgets', 'customCategories', 'customTags', 'merchantRules', 'recurringBills'];
@@ -564,7 +580,7 @@ export function FinanceTools({
     }
     patchData(createEmptyAppData());
     setResetArmed(false);
-    setNotice('All SmartSpendAI data has been reset on this device.');
+    setNotice('All Trackyo data has been reset on this device.');
   }
 
   function renderMore(): React.JSX.Element {
@@ -736,7 +752,7 @@ export function FinanceTools({
         </View>
         <View style={styles.card}>
           <Heading title="Starred templates" subtitle="Save a frequent transaction for quick re-entry." />
-          {!starred.length ? <Text style={[styles.muted, styles.emptyState]}>Tap the star on any transaction to save it as a template.</Text> : starred.map((template) => <Pressable key={template.id} onPress={() => { setQuickTitle(template.merchant); setQuickAmount(String(template.amount)); setQuickType(template.type); setQuickCategory(template.category); setQuickAccountSelection(template.accountId); setQuickTags(template.tags); setShowQuickEntry(true); }} style={styles.destinationRow}><MaterialCommunityIcons name="star" size={18} color="#D19A36" /><Text style={styles.title}>{template.merchant} · {formatInr(template.amount)}</Text></Pressable>)}
+          {!starred.length ? <Text style={[styles.muted, styles.emptyState]}>Tap the star on any transaction to save it as a template.</Text> : starred.map((template) => <Pressable key={template.id} onPress={() => { setQuickTitle(template.merchant); setQuickAmount(String(template.amount)); setQuickType(template.type); setQuickCategory(template.category); setQuickAccountSelection(template.accountId); setQuickTags(template.tags); setShowQuickEntry(true); }} style={styles.destinationRow}><MaterialCommunityIcons name="star" size={18} color={colors.amberInk} /><Text style={styles.title}>{template.merchant} · {formatInr(template.amount)}</Text></Pressable>)}
         </View>
       </>
     );
@@ -754,7 +770,7 @@ export function FinanceTools({
     let offset = 0;
     const chart = rows.map(([category, amount], index) => {
       const length = total ? (amount / total) * circumference : 0;
-      const segment = { category, amount, length, offset, color: COLORS[index % COLORS.length] };
+      const segment = { category, amount, length, offset, color: CHART_COLORS[index % CHART_COLORS.length] };
       offset += length;
       return segment;
     });
@@ -764,7 +780,7 @@ export function FinanceTools({
         <View style={styles.segmentRow}>{(['Expense', 'Income'] as const).map((item) => <Pressable key={item} onPress={() => setStatsType(item)} style={[styles.segment, statsType === item && styles.segmentActive]}><Text style={[styles.segmentText, statsType === item && styles.segmentTextActive]}>{item}</Text></Pressable>)}</View>
         <View style={styles.chartWrap}>
           <Svg width={190} height={190} viewBox="0 0 140 140">
-            <Circle cx="70" cy="70" r="58" fill="none" stroke="#E8EEEB" strokeWidth="18" />
+            <Circle cx="70" cy="70" r="58" fill="none" stroke={colors.divider} strokeWidth="18" />
             {chart.map((segment) => <Circle key={segment.category} cx="70" cy="70" r="58" fill="none" stroke={segment.color} strokeWidth="18" strokeDasharray={`${segment.length} ${circumference - segment.length}`} strokeDashoffset={-segment.offset} transform="rotate(-90 70 70)" />)}
           </Svg>
           <View style={styles.chartCenter}>
@@ -773,7 +789,7 @@ export function FinanceTools({
           </View>
         </View>
         <Heading title="Category breakdown" subtitle={`${rows.length} categories · share of ${statsType.toLowerCase()} total`} />
-        {rows.map(([category, amount], index) => <Pressable key={category} onPress={() => setStatsCategory(statsCategory === category ? '' : category)} style={[styles.itemRow, statsCategory === category && styles.selectedRow]}><View style={[styles.legendDot, { backgroundColor: COLORS[index % COLORS.length] }]} /><View style={styles.grow}><Text style={styles.title}>{category}</Text><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${total ? Math.min(100, amount / total * 100) : 0}%`, backgroundColor: COLORS[index % COLORS.length] }]} /></View></View><View><Text style={styles.amount}>{formatInr(amount)}</Text><Text style={styles.muted}>{total ? Math.round(amount / total * 100) : 0}%</Text></View></Pressable>)}
+        {rows.map(([category, amount], index) => <Pressable key={category} onPress={() => setStatsCategory(statsCategory === category ? '' : category)} style={[styles.itemRow, statsCategory === category && styles.selectedRow]}><View style={[styles.legendDot, { backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }]} /><View style={styles.grow}><Text style={styles.title}>{category}</Text><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${total ? Math.min(100, amount / total * 100) : 0}%`, backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }]} /></View></View><View><Text style={styles.amount}>{formatInr(amount)}</Text><Text style={styles.muted}>{total ? Math.round(amount / total * 100) : 0}%</Text></View></Pressable>)}
         {!rows.length ?         <Text style={[styles.muted, styles.emptyState]}>No {statsType.toLowerCase()} transactions in this month yet.</Text> : null}
         {statsCategory ? (
           <View>
@@ -800,7 +816,7 @@ export function FinanceTools({
           {currentBudgets.map((budget) => {
             const spent = data.transactions.filter((transaction) => transaction.type === 'Debit' && transaction.date.slice(0, 7) === selectedMonth && (!budget.category || transaction.category === budget.category)).reduce((sum, transaction) => sum + transaction.amount, 0);
             const ratio = spent / budget.amount;
-            return <View key={budget.id} style={styles.budgetRow}><View style={styles.headingRow}><Text style={styles.title}>{budget.category ?? 'All categories'}</Text><Text style={[styles.amount, ratio >= 1 ? styles.alertText : ratio >= 0.8 ? styles.warnText : null]}>{ratio >= 1 ? 'Overspent · ' : ratio >= 0.8 ? 'Near cap · ' : ''}{formatInr(spent)} / {formatInr(budget.amount)}</Text></View><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, ratio * 100)}%`, backgroundColor: ratio >= 1 ? '#BA5948' : ratio >= 0.8 ? '#D19A36' : GREEN }]} /></View><Pressable onPress={() => patchData({ budgets: data.budgets.filter((item) => item.id !== budget.id) })} style={styles.textButton}><Text style={styles.textButtonText}>Remove cap</Text></Pressable></View>;
+            return <View key={budget.id} style={styles.budgetRow}><View style={styles.headingRow}><Text style={styles.title}>{budget.category ?? 'All categories'}</Text><Text style={[styles.amount, ratio >= 1 ? styles.alertText : ratio >= 0.8 ? styles.warnText : null]}>{ratio >= 1 ? 'Overspent · ' : ratio >= 0.8 ? 'Near cap · ' : ''}{formatInr(spent)} / {formatInr(budget.amount)}</Text></View><View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, ratio * 100)}%`, backgroundColor: ratio >= 1 ? colors.expense : ratio >= 0.8 ? colors.warning : colors.green }]} /></View><Pressable onPress={() => patchData({ budgets: data.budgets.filter((item) => item.id !== budget.id) })} style={styles.textButton}><Text style={styles.textButtonText}>Remove cap</Text></Pressable></View>;
           })}
           {!currentBudgets.length ? <Text style={[styles.muted, styles.emptyState]}>No budget caps for {monthLabel(selectedMonth)} yet.</Text> : null}
           <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous month</Text></Pressable><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next month ›</Text></Pressable></View>
@@ -812,7 +828,7 @@ export function FinanceTools({
           <Text style={styles.label}>ICON</Text>
           <Chips values={CATEGORY_ICONS} selected={categoryIcon} onSelect={setCategoryIcon} />
           <Text style={styles.label}>COLOR</Text>
-          <View style={styles.colorRow}>{COLORS.map((color) => <Pressable key={color} accessibilityLabel={`Choose ${color}`} onPress={() => setCategoryColor(color)} style={[styles.colorSwatch, { backgroundColor: color }, categoryColor === color && styles.colorSwatchSelected]} />)}</View>
+          <View style={styles.colorRow}>{CHART_COLORS.map((color) => <Pressable key={color} accessibilityLabel={`Choose ${color}`} onPress={() => setCategoryColor(color)} style={[styles.colorSwatch, { backgroundColor: color }, categoryColor === color && styles.colorSwatchSelected]} />)}</View>
           <Action label={editingCategoryId ? 'Update category' : 'Add category'} onPress={saveCustomCategory} />
           {data.customCategories.map((category) => <View key={category.id} style={styles.itemRow}><View style={[styles.legendDot, { backgroundColor: category.color }]} /><MaterialCommunityIcons name={category.icon as keyof typeof MaterialCommunityIcons.glyphMap} size={17} color={category.color} /><View style={styles.grow}><Text style={styles.title}>{category.name}</Text><Text style={styles.muted}>{category.type}</Text></View><Pressable onPress={() => { setEditingCategoryId(category.id); setCategoryName(category.name); setCategoryKind(category.type); setCategoryIcon(category.icon); setCategoryColor(category.color); }} style={styles.smallButton}><Text style={styles.smallButtonText}>Edit</Text></Pressable><Pressable onPress={() => patchData({ customCategories: data.customCategories.filter((item) => item.id !== category.id) })} style={styles.smallButton}><Text style={styles.smallButtonText}>Remove</Text></Pressable></View>)}
           {!data.customCategories.length ? <Text style={[styles.muted, styles.emptyState]}>Your custom categories will appear here.</Text> : null}
@@ -847,6 +863,26 @@ export function FinanceTools({
     const reminderOn = data.settings.dailyReminderEnabled;
     return (
       <>
+        <View style={styles.card}>
+          <Heading title="Appearance" subtitle="Choose the light or dark colors used throughout Trackyo." />
+          <View style={styles.segmentRow}>
+            {(['light', 'dark'] as const).map((themeMode) => (
+              <Pressable
+                key={themeMode}
+                accessibilityRole="button"
+                accessibilityLabel={`Use ${themeMode} theme`}
+                accessibilityState={{ selected: mode === themeMode }}
+                onPress={() => setMode(themeMode)}
+                style={[styles.segment, mode === themeMode && styles.segmentActive]}
+              >
+                <Text style={[styles.segmentText, mode === themeMode && styles.segmentTextActive]}>
+                  {themeMode === 'light' ? 'Light' : 'Dark'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={styles.muted}>Theme preference is encrypted with your local app settings.</Text>
+        </View>
         <View style={styles.card}>
           <Heading title="Backup & restore" subtitle="Your backup stays local until you choose where to save or share it." />
           <View style={styles.actionRow}><Action label="Export JSON" onPress={() => { void exportData('json'); }} /><Action label="Export CSV" onPress={() => { void exportData('csv'); }} /></View>
@@ -916,14 +952,20 @@ export function FinanceTools({
 }
 
 function Summary({ label, amount }: { label: string; amount: number }): React.JSX.Element {
+  const { colors } = useTheme();
+  const styles = useFinanceStyles(colors);
   return <View style={styles.summaryCard}><Text style={styles.muted}>{label}</Text><Text numberOfLines={1} style={styles.summaryAmount}>{formatInr(amount)}</Text></View>;
 }
 
 function Heading({ title, subtitle }: { title: string; subtitle: string }): React.JSX.Element {
+  const { colors } = useTheme();
+  const styles = useFinanceStyles(colors);
   return <View style={styles.heading}><Text style={styles.sectionTitle}>{title}</Text><Text style={styles.muted}>{subtitle}</Text></View>;
 }
 
 function Action({ label, onPress, danger = false }: { label: string; onPress: () => void; danger?: boolean }): React.JSX.Element {
+  const { colors } = useTheme();
+  const styles = useFinanceStyles(colors);
   return <Pressable onPress={onPress} style={[styles.action, danger && styles.actionDanger]}><Text style={[styles.actionText, danger && styles.actionDangerText]}>{label}</Text></Pressable>;
 }
 
@@ -938,6 +980,8 @@ function Chips<T extends string>({
   onSelect: (value: T) => void;
   labels?: string[];
 }): React.JSX.Element {
+  const { colors } = useTheme();
+  const styles = useFinanceStyles(colors);
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{values.map((value, index) => <Pressable key={value} onPress={() => onSelect(value)} style={[styles.chip, selected === value && styles.chipSelected]}><Text style={[styles.chipText, selected === value && styles.chipTextSelected]}>{labels?.[index] ?? value}</Text></Pressable>)}</ScrollView>;
 }
 
@@ -950,6 +994,8 @@ function TagSelection({
   selected: string[];
   onToggle: (tag: string) => void;
 }): React.JSX.Element {
+  const { colors } = useTheme();
+  const styles = useFinanceStyles(colors);
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>{tags.map((tag) => {
     const active = selected.includes(tag);
     return <Pressable key={tag} onPress={() => onToggle(tag)} style={[styles.chip, active && styles.chipSelected]}><Text style={[styles.chipText, active && styles.chipTextSelected]}>#{tag}</Text></Pressable>;
@@ -965,29 +1011,19 @@ function TransactionLine({
   data: AppData;
   onFlag: (id: string, field: 'isStarred' | 'isRecurring') => void;
 }): React.JSX.Element {
+  const { colors } = useTheme();
+  const styles = useFinanceStyles(colors);
+  const MUTED = colors.muted;
   const account = data.accounts.find((item) => item.id === transaction.accountId)?.name ?? 'Account';
   return (
     <View style={styles.ledgerRow}>
       <View style={styles.grow}><Text style={styles.title}>{transaction.merchant}</Text><Text style={styles.muted}>{transaction.category} · {account} · {transaction.source}</Text><Text style={styles.muted}>{transaction.date}{transaction.tags.length ? ` · ${transaction.tags.map((tag) => `#${tag}`).join(' ')}` : ''}</Text></View>
       <Text numberOfLines={1} style={[styles.amount, transaction.type === 'Credit' && styles.creditText]}>{transaction.type === 'Credit' ? '+' : '−'}{formatInr(transaction.amount)}</Text>
-      <Pressable accessibilityLabel={transaction.isStarred ? 'Unstar template' : 'Star template'} onPress={() => onFlag(transaction.id, 'isStarred')}><MaterialCommunityIcons name={transaction.isStarred ? 'star' : 'star-outline'} size={19} color="#D19A36" /></Pressable>
+      <Pressable accessibilityLabel={transaction.isStarred ? 'Unstar template' : 'Star template'} onPress={() => onFlag(transaction.id, 'isStarred')}><MaterialCommunityIcons name={transaction.isStarred ? 'star' : 'star-outline'} size={19} color={colors.amberInk} /></Pressable>
       <Pressable accessibilityLabel={transaction.isRecurring ? 'Remove recurring flag' : 'Mark recurring'} onPress={() => onFlag(transaction.id, 'isRecurring')}><MaterialCommunityIcons name={transaction.isRecurring ? 'repeat' : 'repeat-off'} size={19} color={MUTED} /></Pressable>
     </View>
   );
 }
-
-const GREEN = '#183F33';
-const MUTED = '#687770';
-const INK = '#172420';
-const SURFACE = '#FFFFFF';
-const SUBTLE_SURFACE = '#F6F8F6';
-const BORDER = '#E2E9E5';
-const DIVIDER = '#EDF1EE';
-const GREEN_SOFT = '#E9F2EC';
-const DANGER = '#A34236';
-const DANGER_SOFT = '#FCEBE8';
-const WARNING = '#875A13';
-const WARNING_SOFT = '#FFF2D8';
 
 function noticeTone(message: string): 'error' | 'warning' | 'success' {
   if (/^(Enter |Choose |A card cannot|Transfer exceeds|Export failed|Import failed|Could not)/.test(message)) return 'error';
@@ -995,7 +1031,21 @@ function noticeTone(message: string): 'error' | 'warning' | 'success' {
   return 'success';
 }
 
-const styles = StyleSheet.create({
+function createFinanceStyles(colors: ThemePalette) {
+  const GREEN = colors.green;
+  const GREEN_STRONG = colors.greenStrong;
+  const MUTED = colors.muted;
+  const INK = colors.ink;
+  const SURFACE = colors.surface;
+  const SUBTLE_SURFACE = colors.subtleSurface;
+  const BORDER = colors.line;
+  const DIVIDER = colors.divider;
+  const GREEN_SOFT = colors.greenSoft;
+  const DANGER = colors.expense;
+  const DANGER_SOFT = colors.expenseSoft;
+  const WARNING = colors.warning;
+  const WARNING_SOFT = colors.warningSoft;
+  return StyleSheet.create({
   page: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 40, gap: 16, width: '100%', maxWidth: 1050, alignSelf: 'center' },
   pageHeading: { marginBottom: 2 },
   pageTitle: { color: INK, fontSize: 25, fontWeight: '800', letterSpacing: -0.5 },
@@ -1018,11 +1068,11 @@ const styles = StyleSheet.create({
   actionRow: { flexDirection: 'row', gap: 9, flexWrap: 'wrap' },
   chipRow: { flexDirection: 'row', gap: 7, alignItems: 'center' },
   chip: { minHeight: 38, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, borderWidth: 1, borderColor: BORDER, backgroundColor: SURFACE },
-  chipSelected: { backgroundColor: GREEN, borderColor: GREEN },
-  chipText: { color: '#62716C', fontSize: 11, fontWeight: '700' },
-  chipTextSelected: { color: SURFACE },
+  chipSelected: { backgroundColor: GREEN_STRONG, borderColor: GREEN_STRONG },
+  chipText: { color: MUTED, fontSize: 11, fontWeight: '700' },
+  chipTextSelected: { color: colors.onGreen },
   colorRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, alignItems: 'center' },
-  colorSwatch: { width: 25, height: 25, borderRadius: 13, borderWidth: 2, borderColor: '#fff' },
+  colorSwatch: { width: 25, height: 25, borderRadius: 13, borderWidth: 2, borderColor: SURFACE },
   colorSwatchSelected: { borderColor: INK },
   summaryRow: { flexDirection: 'row', gap: 9 },
   summaryCard: { flex: 1, minWidth: 0, backgroundColor: SURFACE, borderRadius: 15, borderWidth: 1, borderColor: BORDER, padding: 13, gap: 6, shadowColor: GREEN, shadowOpacity: 0.03, shadowRadius: 7, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
@@ -1034,18 +1084,18 @@ const styles = StyleSheet.create({
   smallButton: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   smallButtonText: { color: GREEN, fontSize: 10, fontWeight: '800' },
   notice: { borderRadius: 11, padding: 12, fontSize: 12, lineHeight: 18, borderWidth: 1 },
-  noticeSuccess: { backgroundColor: GREEN_SOFT, borderColor: '#DCE9DF', color: GREEN },
-  noticeWarning: { backgroundColor: WARNING_SOFT, borderColor: '#F0DFB9', color: WARNING },
-  noticeError: { backgroundColor: DANGER_SOFT, borderColor: '#F0D8D2', color: DANGER },
+  noticeSuccess: { backgroundColor: GREEN_SOFT, borderColor: BORDER, color: GREEN },
+  noticeWarning: { backgroundColor: WARNING_SOFT, borderColor: BORDER, color: WARNING },
+  noticeError: { backgroundColor: DANGER_SOFT, borderColor: BORDER, color: DANGER },
   emptyState: { color: MUTED, backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, borderRadius: 12, padding: 13, textAlign: 'center', lineHeight: 18 },
   destinationRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: DIVIDER },
   iconBox: { width: 40, height: 40, borderRadius: 13, backgroundColor: GREEN_SOFT, alignItems: 'center', justifyContent: 'center' },
   segmentRow: { flexDirection: 'row', backgroundColor: SUBTLE_SURFACE, padding: 4, borderRadius: 12 },
-  segment: { flex: 1, paddingVertical: 9, borderRadius: 9, alignItems: 'center' },
+  segment: { flex: 1, minHeight: 44, paddingVertical: 9, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   segmentActive: { backgroundColor: SURFACE, shadowColor: GREEN, shadowOpacity: 0.07, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
   segmentText: { color: MUTED, fontSize: 11, fontWeight: '700' },
   segmentTextActive: { color: GREEN },
-  fab: { width: 40, height: 40, borderRadius: 20, backgroundColor: GREEN, alignItems: 'center', justifyContent: 'center' },
+  fab: { width: 40, height: 40, borderRadius: 20, backgroundColor: GREEN_STRONG, alignItems: 'center', justifyContent: 'center' },
   quickCard: { backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, padding: 12, borderRadius: 13, gap: 10 },
   monthStepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   stepperText: { color: GREEN, fontSize: 11, fontWeight: '800' },
@@ -1055,14 +1105,14 @@ const styles = StyleSheet.create({
   calendarDay: { borderWidth: 1, borderColor: BORDER, borderRadius: 8 },
   calendarSelected: { borderColor: GREEN, backgroundColor: GREEN_SOFT },
   calendarDate: { color: INK, fontSize: 10, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  calendarIncome: { color: GREEN, fontSize: 8, fontVariant: ['tabular-nums'] },
+  calendarIncome: { color: colors.income, fontSize: 8, fontVariant: ['tabular-nums'] },
   calendarExpense: { color: DANGER, fontSize: 8, fontVariant: ['tabular-nums'] },
   chartWrap: { minHeight: 206, alignItems: 'center', justifyContent: 'center', position: 'relative' },
   chartCenter: { position: 'absolute', alignItems: 'center', maxWidth: 120 },
   chartTotal: { color: INK, fontSize: 13, fontWeight: '800', textAlign: 'center', fontVariant: ['tabular-nums'] },
   legendDot: { width: 11, height: 11, borderRadius: 6 },
-  progressTrack: { height: 7, backgroundColor: '#E8EEEB', borderRadius: 5, overflow: 'hidden', marginTop: 6 },
-  progressFill: { height: '100%', borderRadius: 5, backgroundColor: GREEN },
+  progressTrack: { height: 7, backgroundColor: DIVIDER, borderRadius: 5, overflow: 'hidden', marginTop: 6 },
+  progressFill: { height: '100%', borderRadius: 5, backgroundColor: GREEN_STRONG },
   budgetRow: { paddingVertical: 11, borderTopWidth: 1, borderTopColor: DIVIDER, gap: 7 },
   alertText: { color: DANGER },
   warnText: { color: WARNING },
@@ -1071,5 +1121,18 @@ const styles = StyleSheet.create({
   settingRow: { minHeight: 56, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingVertical: 11, borderTopWidth: 1, borderTopColor: DIVIDER },
   toggleText: { color: GREEN, fontSize: 12, fontWeight: '900' },
   ledgerRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: DIVIDER },
-  creditText: { color: GREEN },
-});
+  creditText: { color: colors.income },
+  });
+}
+
+const financeStylesCache = new WeakMap<ThemePalette, ReturnType<typeof createFinanceStyles>>();
+
+function useFinanceStyles(colors: ThemePalette): ReturnType<typeof createFinanceStyles> {
+  return useMemo(() => {
+    const cached = financeStylesCache.get(colors);
+    if (cached) return cached;
+    const styles = createFinanceStyles(colors);
+    financeStylesCache.set(colors, styles);
+    return styles;
+  }, [colors]);
+}

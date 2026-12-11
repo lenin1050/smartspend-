@@ -63,7 +63,7 @@ function mockIntegrationChecks() {
   const financeData = fs.readFileSync(path.join(root, 'src/services/financeData.ts'), 'utf8');
   const appConfig = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
   return [
-    ['MOB-MOCK-001', 'App launch', 'Expo Router launches the SmartSpendAI app shell.', () => app.includes('SmartSpend') && fs.existsSync(path.join(root, 'src/app/_layout.tsx'))],
+    ['MOB-MOCK-001', 'App launch', 'Expo Router launches the Trackyo app shell.', () => app.includes('accessibilityLabel="Trackyo"') && fs.existsSync(path.join(root, 'src/app/_layout.tsx'))],
     ['MOB-MOCK-002', 'Runtime permissions', 'Android SMS sync requests READ_SMS at runtime.', () => androidSms.includes('PermissionsAndroid.request(readPermission') && appConfig.expo.android.permissions.includes('android.permission.READ_SMS')],
     ['MOB-MOCK-003', '200 SMS inbox sync', 'Inbox query fetches 200 records and Android applies the passed maxCount.', () => /SMS_INBOX_FETCH_LIMIT\s*=\s*200/.test(context) && /fetchRecentInboxSms\(SMS_INBOX_FETCH_LIMIT\)/.test(context) && /maxCount: limit/.test(androidSms)],
     ['MOB-MOCK-004', 'Offline ML classification', 'Mobile bundle uses local model weights and does not require Gemini.', () => fs.existsSync(path.join(root, 'src/data/nbModelWeights.json')) && !/EXPO_PUBLIC_GEMINI_API_KEY|generativelanguage\.googleapis\.com/.test(fs.readFileSync(path.join(root, 'src/services/geminiService.ts'), 'utf8'))],
@@ -75,6 +75,7 @@ function mockIntegrationChecks() {
     ['MOB-MOCK-010', 'Offline backup', 'Backup and restore use local files and encrypted AppData persistence.', () => /Export JSON/.test(financeTools) && /Import JSON backup/.test(financeTools) && /saveAppData\(data\)/.test(context)],
     ['MOB-MOCK-011', 'Privacy lock', 'App lock stores a salted digest and validates it locally.', () => /SHA256/.test(app) && /passcodeSalt/.test(app) && /lockApp/.test(financeTools)],
     ['MOB-MOCK-012', 'Calendar & budgets', 'Ledger/calendar views and budget caps are available without external services.', () => ['Calendar', 'Monthly', 'budgetCategory', 'Overspent'].every((value) => financeTools.includes(value)) && /getAccountBalance/.test(financeData)],
+    ['MOB-MOCK-013', 'Persisted theme', 'Light and dark theme choices are saved in normalized local settings.', () => /themeMode:\s*ThemeMode/.test(fs.readFileSync(path.join(root, 'src/types.ts'), 'utf8')) && /themeMode,\s*$/.test(financeData.slice(financeData.indexOf('const settings ='), financeData.indexOf('return {', financeData.indexOf('const settings =')))) && financeTools.includes('setMode(themeMode)')],
   ].map(([id, module, expected, check]) => ({
     id,
     module,
@@ -102,7 +103,7 @@ async function appiumChecks() {
   const results = [];
   try {
     for (const [id, label, selector] of [
-      ['MOB-DEVICE-001', 'Launch Android app', 'SmartSpendAI'],
+      ['MOB-DEVICE-001', 'Launch Android app', 'Trackyo'],
       ['MOB-DEVICE-002', 'SMS Tracker screen', 'SMS Tracker'],
       ['MOB-DEVICE-003', 'Inbox sync control', 'Sync Inbox SMS Now'],
       ['MOB-DEVICE-004', 'Bills text parser', 'Parse Receipt Text'],
@@ -115,7 +116,7 @@ async function appiumChecks() {
         id,
         module: label,
         scenario: `Device E2E: ${label}`,
-        preconditions: 'A real Android device or emulator and installed SmartSpendAI development build are available.',
+        preconditions: 'A real Android device or emulator and installed Trackyo development build are available.',
         steps: `Locate "${selector}" in the native app accessibility tree.`,
         expected: 'Expected app content is visible on the Android device.',
         actual: displayed ? 'Expected native app content is visible.' : 'Element was not displayed.',

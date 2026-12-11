@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "SmartSpendAI",
-    "slug": "SmartSpendAI",
+    "name": "Trackyo",
+    "slug": "trackyo",
     "version": "1.0.0",
     "scheme": "smartspendai",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/trackyo-icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true
@@ -16,7 +16,7 @@
       ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
+        "foregroundImage": "./assets/trackyo-icon.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
@@ -24,7 +24,9 @@
       "package": "com.lenin143.SmartSpendAI"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "name": "Trackyo",
+      "shortName": "Trackyo",
+      "favicon": "./assets/trackyo-icon.png"
     },
     "plugins": [
       "./plugins/withAndroidSmsFix.js",
@@ -33,8 +35,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "SmartSpendAI uses your selected receipt image to create an expense entry.",
-          "cameraPermission": "SmartSpendAI uses the camera to scan a receipt.",
+          "photosPermission": "Trackyo uses your selected receipt image to create an expense entry.",
+          "cameraPermission": "Trackyo uses the camera to scan a receipt.",
           "microphonePermission": false
         }
       ],

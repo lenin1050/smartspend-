@@ -1,0 +1,104 @@
+import { ThemeMode } from '../types';
+
+export interface ThemePalette {
+  background: string;
+  surface: string;
+  subtleSurface: string;
+  ink: string;
+  muted: string;
+  secondaryInk: string;
+  placeholder: string;
+  line: string;
+  divider: string;
+  green: string;
+  greenStrong: string;
+  greenSoft: string;
+  onGreen: string;
+  lime: string;
+  onLime: string;
+  heroBackground: string;
+  heroMuted: string;
+  heroDivider: string;
+  heroIconBackground: string;
+  amber: string;
+  amberInk: string;
+  redSoft: string;
+  redInk: string;
+  blueSoft: string;
+  blueInk: string;
+  income: string;
+  incomeSoft: string;
+  expense: string;
+  expenseSoft: string;
+  warning: string;
+  warningSoft: string;
+};
+
+export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
+  light: {
+    background: '#F4F7F5',
+    surface: '#FFFFFF',
+    subtleSurface: '#F6F8F6',
+    ink: '#172420',
+    muted: '#687770',
+    secondaryInk: '#4D5D57',
+    placeholder: '#9AA7A2',
+    line: '#E2E9E5',
+    divider: '#EDF1EE',
+    green: '#183F33',
+    greenStrong: '#183F33',
+    greenSoft: '#E9F2EC',
+    onGreen: '#FFFFFF',
+    lime: '#C7E88A',
+    onLime: '#183F33',
+    heroBackground: '#183F33',
+    heroMuted: '#CEDBD5',
+    heroDivider: '#39594F',
+    heroIconBackground: '#34564C',
+    amber: '#FFF2D8',
+    amberInk: '#875A13',
+    redSoft: '#FCEBE8',
+    redInk: '#A34236',
+    blueSoft: '#EDF3FB',
+    blueInk: '#3B5E8B',
+    income: '#3E8151',
+    incomeSoft: '#E7F3E9',
+    expense: '#A34236',
+    expenseSoft: '#FCEBE8',
+    warning: '#875A13',
+    warningSoft: '#FFF2D8',
+  },
+  dark: {
+    background: '#0E1512',
+    surface: '#17211C',
+    subtleSurface: '#1C2922',
+    ink: '#E8F0EC',
+    muted: '#A3B1AA',
+    secondaryInk: '#C2CEC8',
+    placeholder: '#86968E',
+    line: '#33443B',
+    divider: '#29382F',
+    green: '#A2D48C',
+    greenStrong: '#2D5038',
+    greenSoft: '#283D31',
+    onGreen: '#F6FAF4',
+    lime: '#B9E77D',
+    onLime: '#23361B',
+    heroBackground: '#1C3024',
+    heroMuted: '#C8D6CD',
+    heroDivider: '#394E40',
+    heroIconBackground: '#2A4232',
+    amber: '#49391F',
+    amberInk: '#F1C56F',
+    redSoft: '#482D2A',
+    redInk: '#F1A198',
+    blueSoft: '#26384D',
+    blueInk: '#B5D0F5',
+    income: '#8DD29A',
+    incomeSoft: '#263D2D',
+    expense: '#F1A198',
+    expenseSoft: '#482D2A',
+    warning: '#F1C56F',
+    warningSoft: '#49391F',
+  },
+};

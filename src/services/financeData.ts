@@ -14,6 +14,7 @@ import {
   Transaction,
   TransactionSource,
   TransactionType,
+  ThemeMode,
 } from '../types';
 
 const ACCOUNT_GROUPS: AccountGroup[] = ['Cash', 'Bank Accounts', 'Cards', 'UPI / Wallets'];
@@ -50,6 +51,7 @@ export function createEmptyAppData(): AppData {
       passcodeEnabled: false,
       passcodeSalt: '',
       passcodeHash: '',
+      themeMode: 'light',
     },
   };
 }
@@ -227,6 +229,7 @@ export function normalizeAppData(value: unknown): AppData {
   const customCategories = Array.isArray(source.customCategories)
     ? source.customCategories.map(normalizeCustomCategory).filter((category): category is CustomCategory => category !== null && Boolean(category.name))
     : [];
+  const themeMode: ThemeMode = rawSettings.themeMode === 'dark' ? 'dark' : 'light';
   const settings = {
     defaultAccountId,
     dailyReminderEnabled: rawSettings.dailyReminderEnabled === true,
@@ -237,6 +240,7 @@ export function normalizeAppData(value: unknown): AppData {
       && Boolean(rawSettings.passcodeHash),
     passcodeSalt: nonEmpty(rawSettings.passcodeSalt),
     passcodeHash: nonEmpty(rawSettings.passcodeHash),
+    themeMode,
   };
 
   return {

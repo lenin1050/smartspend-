@@ -6,6 +6,7 @@ import * as Crypto from 'expo-crypto';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -29,6 +30,8 @@ import {
   parseReceiptText,
 } from './src/services/geminiService';
 import { accountForSms, categoryFromMerchantRules, createEmptyAppData, findDuplicateTransaction } from './src/services/financeData';
+import { useTheme } from './src/theme/ThemeProvider';
+import type { ThemePalette } from './src/theme/palette';
 import {
   AppData,
   CATEGORIES,
@@ -42,23 +45,6 @@ import {
 type TabKey = 'dashboard' | 'sms' | 'bills' | 'coach' | FinanceToolScreen;
 type TabHref = `/(tabs)/${TabKey}`;
 type DashboardFilter = string;
-
-const COLORS = {
-  background: '#F4F7F5',
-  surface: '#FFFFFF',
-  ink: '#172420',
-  muted: '#687770',
-  line: '#E2E9E5',
-  green: '#183F33',
-  greenSoft: '#E9F2EC',
-  lime: '#C7E88A',
-  amber: '#FFF2D8',
-  amberInk: '#875A13',
-  redSoft: '#FCEBE8',
-  redInk: '#A34236',
-  blueSoft: '#EDF3FB',
-  blueInk: '#3B5E8B',
-};
 
 const SAMPLE_SMS = [
   {
@@ -123,6 +109,9 @@ function newMessage(role: ChatMessage['role'], text: string): ChatMessage {
 }
 
 export default function App({ activeTab }: { activeTab: TabKey }) {
+  const { mode, colors } = useTheme();
+  const COLORS = colors;
+  const styles = useAppStyles(colors);
   const {
     data,
     hydrated,
@@ -480,13 +469,13 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     return (
       <View style={[styles.header, wide && styles.wideHeader]}>
         <View style={styles.brandLockup}>
-          <View style={styles.logoMark}>
-            <MaterialCommunityIcons name="leaf" size={20} color={COLORS.green} />
-          </View>
-          <View>
-            <Text style={styles.brandName}>SmartSpend<Text style={styles.brandAI}>AI</Text></Text>
-            <Text style={styles.brandCaption}>YOUR MONEY, IN FOCUS</Text>
-          </View>
+          <Image
+            source={require('./assets/trackyo-logo.png')}
+            resizeMode="contain"
+            accessibilityLabel="Trackyo"
+            style={styles.brandLogo}
+          />
+          <Text style={styles.brandCaption}>YOUR MONEY, IN FOCUS</Text>
         </View>
         <View style={styles.localBadge}>
           <View style={styles.onlineDot} />
@@ -548,7 +537,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 }}
                 placeholder="0.00"
                 keyboardType="decimal-pad"
-                placeholderTextColor="#9AA7A2"
+                placeholderTextColor={COLORS.placeholder}
                 style={styles.quickAddAmountInput}
               />
             </View>
@@ -614,7 +603,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               onChangeText={setQuickAddNote}
               placeholder="Note or description (optional)"
               maxLength={80}
-              placeholderTextColor="#9AA7A2"
+              placeholderTextColor={COLORS.placeholder}
               style={styles.quickAddNoteInput}
             />
           </View>
@@ -807,7 +796,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             value={smsText}
             onChangeText={(text) => { setSmsText(text); setSmsError(''); }}
             placeholder="Paste one or more bank transaction SMS messages…"
-            placeholderTextColor="#9AA7A2"
+            placeholderTextColor={COLORS.placeholder}
             multiline
             textAlignVertical="top"
             style={[styles.input, styles.smsInput]}
@@ -884,7 +873,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               value={receiptOcrText}
               onChangeText={setReceiptOcrText}
               placeholder={'Paste OCR text from a receipt…\nExample: Coffee ₹180.00'}
-              placeholderTextColor="#9AA7A2"
+              placeholderTextColor={COLORS.placeholder}
               multiline
               textAlignVertical="top"
               style={[styles.input, styles.smsInput]}
@@ -905,15 +894,15 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             <View style={styles.cardAccentIcon}><MaterialCommunityIcons name="pencil-outline" size={22} color={COLORS.green} /></View>
             <SectionHeading title="Manual entry" subtitle="Add an expense or income to a specific account." />
             <Text style={styles.fieldLabel}>TITLE / MERCHANT</Text>
-            <TextInput value={manualTitle} onChangeText={setManualTitle} placeholder="e.g. Monthly electricity bill" placeholderTextColor="#9AA7A2" style={styles.input} />
+            <TextInput value={manualTitle} onChangeText={setManualTitle} placeholder="e.g. Monthly electricity bill" placeholderTextColor={COLORS.placeholder} style={styles.input} />
             <View style={styles.formRow}>
               <View style={styles.formHalf}>
                 <Text style={styles.fieldLabel}>AMOUNT (₹)</Text>
-                <TextInput value={manualAmount} onChangeText={setManualAmount} placeholder="0.00" keyboardType="decimal-pad" placeholderTextColor="#9AA7A2" style={styles.input} />
+                <TextInput value={manualAmount} onChangeText={setManualAmount} placeholder="0.00" keyboardType="decimal-pad" placeholderTextColor={COLORS.placeholder} style={styles.input} />
               </View>
               <View style={styles.formHalf}>
                 <Text style={styles.fieldLabel}>DATE</Text>
-                <TextInput value={manualDate} onChangeText={setManualDate} placeholder="YYYY-MM-DD" placeholderTextColor="#9AA7A2" style={styles.input} />
+                <TextInput value={manualDate} onChangeText={setManualDate} placeholder="YYYY-MM-DD" placeholderTextColor={COLORS.placeholder} style={styles.input} />
               </View>
             </View>
             <Text style={styles.fieldLabel}>TYPE</Text>
@@ -961,7 +950,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               </>
             ) : null}
             <Text style={styles.fieldLabel}>NOTES (OPTIONAL)</Text>
-            <TextInput value={manualNotes} onChangeText={setManualNotes} placeholder="Add a little context…" placeholderTextColor="#9AA7A2" style={styles.input} />
+            <TextInput value={manualNotes} onChangeText={setManualNotes} placeholder="Add a little context…" placeholderTextColor={COLORS.placeholder} style={styles.input} />
             {manualType === 'Debit' ? <Pressable onPress={() => setManualWasteful(!manualWasteful)} style={styles.toggleRow}>
               <View style={[styles.checkbox, manualWasteful && styles.checkboxChecked]}>
                 {manualWasteful ? <MaterialCommunityIcons name="check" size={14} color={COLORS.surface} /> : null}
@@ -1042,7 +1031,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                   value={chatInput}
                   onChangeText={setChatInput}
                   placeholder="Ask your money question…"
-                  placeholderTextColor="#9AA7A2"
+                  placeholderTextColor={COLORS.placeholder}
                   multiline
                   style={styles.chatInput}
                   onSubmitEditing={() => { void sendChat(); }}
@@ -1072,7 +1061,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
 
   return (
     <SafeAreaView style={styles.app}>
-      <StatusBar style="dark" />
+      <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       {renderHeader()}
       {storageMessage ? (
         <View style={styles.storageWarning}>
@@ -1097,7 +1086,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
           {data.settings.passcodeEnabled && !passcodeUnlocked ? (
             <View style={styles.lockScreen}>
               <View style={styles.lockIcon}><MaterialCommunityIcons name="lock-outline" size={26} color={COLORS.green} /></View>
-              <Text style={styles.lockTitle}>SmartSpendAI is locked</Text>
+              <Text style={styles.lockTitle}>Trackyo is locked</Text>
               <Text style={styles.lockCopy}>Enter your app passcode to view your financial data.</Text>
               <TextInput value={lockInput} onChangeText={(text) => { setLockInput(text.replace(/\D/g, '').slice(0, 8)); setLockError(''); }} keyboardType="number-pad" secureTextEntry placeholder="Passcode" style={styles.lockInput} onSubmitEditing={() => { void attemptUnlock(); }} />
               {lockError ? <Text style={styles.lockError}>{lockError}</Text> : null}
@@ -1139,6 +1128,9 @@ function MetricCard({
   tone: 'green' | 'amber' | 'blue';
   detail?: string;
 }): React.JSX.Element {
+  const { colors } = useTheme();
+  const COLORS = colors;
+  const styles = useAppStyles(colors);
   const iconColor = tone === 'green' ? COLORS.green : tone === 'amber' ? COLORS.amberInk : COLORS.blueInk;
   const iconBackground = tone === 'green' ? COLORS.greenSoft : tone === 'amber' ? COLORS.amber : COLORS.blueSoft;
   return (
@@ -1152,6 +1144,8 @@ function MetricCard({
 }
 
 function SectionHeading({ title, subtitle }: { title: string; subtitle: string }): React.JSX.Element {
+  const { colors } = useTheme();
+  const styles = useAppStyles(colors);
   return (
     <View style={styles.sectionHeading}>
       <Text style={styles.sectionTitle}>{title}</Text>
@@ -1161,6 +1155,9 @@ function SectionHeading({ title, subtitle }: { title: string; subtitle: string }
 }
 
 function EmptyHint({ title, body }: { title: string; body: string }): React.JSX.Element {
+  const { colors } = useTheme();
+  const COLORS = colors;
+  const styles = useAppStyles(colors);
   return (
     <View style={styles.emptyHint}>
       <View style={styles.emptyIcon}><MaterialCommunityIcons name="sprout-outline" size={20} color={COLORS.green} /></View>
@@ -1171,6 +1168,9 @@ function EmptyHint({ title, body }: { title: string; body: string }): React.JSX.
 }
 
 function InlineMessage({ message, tone }: { message: string; tone: 'error' | 'success' | 'warning' }): React.JSX.Element {
+  const { colors } = useTheme();
+  const COLORS = colors;
+  const styles = useAppStyles(colors);
   const error = tone === 'error';
   const warning = tone === 'warning';
   return (
@@ -1182,6 +1182,9 @@ function InlineMessage({ message, tone }: { message: string; tone: 'error' | 'su
 }
 
 function TransactionRow({ transaction, onToggle }: { transaction: Transaction; onToggle: () => void }): React.JSX.Element {
+  const { colors } = useTheme();
+  const COLORS = colors;
+  const styles = useAppStyles(colors);
   const sourceStyle = transaction.source === 'SMS'
     ? [styles.sourceBadge, styles.sourceSms]
     : transaction.source === 'Bill Scan'
@@ -1223,25 +1226,24 @@ function TransactionRow({ transaction, onToggle }: { transaction: Transaction; o
   );
 }
 
-const styles = StyleSheet.create({
+function createAppStyles(COLORS: ThemePalette) {
+  return StyleSheet.create({
   app: { flex: 1, backgroundColor: COLORS.background },
   header: {
-    minHeight: 70, paddingHorizontal: 20, paddingVertical: 12, backgroundColor: COLORS.surface,
+    minHeight: 76, paddingHorizontal: 20, paddingVertical: 9, backgroundColor: COLORS.surface,
     borderBottomWidth: 1, borderBottomColor: COLORS.line, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     shadowColor: COLORS.green, shadowOpacity: 0.025, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 1,
   },
   wideHeader: { paddingHorizontal: 30 },
   brandLockup: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  logoMark: { width: 38, height: 38, borderRadius: 13, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
-  brandName: { color: COLORS.ink, fontSize: 17, fontWeight: '800', letterSpacing: -0.5 },
-  brandAI: { color: '#56792A' },
-  brandCaption: { marginTop: 1, color: COLORS.muted, fontSize: 9, fontWeight: '700', letterSpacing: 1.15 },
-  localBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#F1F6ED', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 20 },
-  onlineDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#78A63B' },
-  localBadgeText: { color: '#58733D', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
+  brandLogo: { width: 49, height: 58, borderRadius: 8 },
+  brandCaption: { color: COLORS.muted, fontSize: 9, fontWeight: '700', letterSpacing: 1.15 },
+  localBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.greenSoft, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 20 },
+  onlineDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.income },
+  localBadgeText: { color: COLORS.green, fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
   storageWarning: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: COLORS.redSoft },
   storageWarningText: { flex: 1, color: COLORS.redInk, fontSize: 12, lineHeight: 17 },
-  reminderBanner: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 15, backgroundColor: '#EFF5E9' },
+  reminderBanner: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 15, backgroundColor: COLORS.greenSoft },
   reminderBannerText: { flex: 1, color: COLORS.green, fontSize: 11, fontWeight: '700' },
   screenWrap: { flex: 1 },
   lockScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 13 },
@@ -1260,15 +1262,15 @@ const styles = StyleSheet.create({
   pageTitle: { marginBottom: 2 },
   pageHeading: { color: COLORS.ink, fontSize: 25, fontWeight: '800', letterSpacing: -0.8 },
   pageSubtitle: { color: COLORS.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
-  heroCard: { backgroundColor: COLORS.green, borderRadius: 21, padding: 21, overflow: 'hidden' },
+  heroCard: { backgroundColor: COLORS.heroBackground, borderRadius: 21, padding: 21, overflow: 'hidden' },
   heroWide: { padding: 25 },
   heroTopline: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  heroEyebrow: { color: '#B9C9C1', fontSize: 10, fontWeight: '700', letterSpacing: 1.05 },
-  heroAmount: { color: COLORS.surface, fontSize: 35, fontWeight: '800', marginTop: 8, letterSpacing: -1.2, fontVariant: ['tabular-nums'] },
-  heroIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: '#34564C', alignItems: 'center', justifyContent: 'center' },
-  heroDivider: { height: 1, backgroundColor: '#39594F', marginVertical: 17 },
+  heroEyebrow: { color: COLORS.heroMuted, fontSize: 10, fontWeight: '700', letterSpacing: 1.05 },
+  heroAmount: { color: COLORS.onGreen, fontSize: 35, fontWeight: '800', marginTop: 8, letterSpacing: -1.2, fontVariant: ['tabular-nums'] },
+  heroIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: COLORS.heroIconBackground, alignItems: 'center', justifyContent: 'center' },
+  heroDivider: { height: 1, backgroundColor: COLORS.heroDivider, marginVertical: 17 },
   heroFoot: { flexDirection: 'row', justifyContent: 'space-between' },
-  heroFootText: { color: '#CEDBD5', fontSize: 11, fontWeight: '600' },
+  heroFootText: { color: COLORS.heroMuted, fontSize: 11, fontWeight: '600' },
   metricGrid: { flexDirection: 'row', gap: 9 },
   metricGridWide: { gap: 13 },
   metricCard: { flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 16, padding: 13, borderWidth: 1, borderColor: COLORS.line, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
@@ -1300,72 +1302,72 @@ const styles = StyleSheet.create({
   quickAddTitle: { color: COLORS.ink, fontSize: 15, fontWeight: '800' },
   quickAddSubtitle: { color: COLORS.muted, fontSize: 9 },
   quickAddControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  quickAddAmountWrap: { flex: 1, minWidth: 70, height: 42, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, backgroundColor: '#FCFDFC', flexDirection: 'row', alignItems: 'center', gap: 5 },
+  quickAddAmountWrap: { flex: 1, minWidth: 70, height: 42, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, backgroundColor: COLORS.subtleSurface, flexDirection: 'row', alignItems: 'center', gap: 5 },
   quickAddCurrency: { color: COLORS.green, fontSize: 14, fontWeight: '800' },
   quickAddAmountInput: { flex: 1, minWidth: 0, height: '100%', color: COLORS.ink, fontSize: 13, fontWeight: '700', paddingVertical: 0, fontVariant: ['tabular-nums'] },
-  quickAddTypeToggle: { flexDirection: 'row', borderRadius: 10, padding: 3, backgroundColor: '#F1F5F2' },
+  quickAddTypeToggle: { flexDirection: 'row', borderRadius: 10, padding: 3, backgroundColor: COLORS.subtleSurface },
   quickAddTypeButton: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 6, borderRadius: 8 },
-  quickAddTypeButtonActive: { backgroundColor: COLORS.green },
+  quickAddTypeButtonActive: { backgroundColor: COLORS.greenStrong },
   quickAddTypeText: { color: COLORS.muted, fontSize: 9, fontWeight: '700' },
-  quickAddTypeTextActive: { color: COLORS.surface },
+  quickAddTypeTextActive: { color: COLORS.onGreen },
   quickAddButton: { minWidth: 48, minHeight: 42, borderRadius: 10, paddingHorizontal: 10, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
-  quickAddButtonText: { color: COLORS.green, fontSize: 11, fontWeight: '800' },
+  quickAddButtonText: { color: COLORS.onLime, fontSize: 11, fontWeight: '800' },
   quickAddSelectorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   quickAddLabel: { width: 52, color: COLORS.muted, fontSize: 8, fontWeight: '800', letterSpacing: 0.4 },
   quickAddChoices: { flexDirection: 'row', gap: 5, paddingRight: 4 },
   quickAddChip: { paddingHorizontal: 9, paddingVertical: 6 },
-  quickAddNoteWrap: { minHeight: 38, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, justifyContent: 'center', backgroundColor: '#FCFDFC' },
+  quickAddNoteWrap: { minHeight: 38, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, justifyContent: 'center', backgroundColor: COLORS.subtleSurface },
   quickAddNoteInput: { minHeight: 36, color: COLORS.ink, fontSize: 10, paddingVertical: 7 },
   twoColumnRow: { gap: 13 },
   twoColumnWide: { flexDirection: 'row', alignItems: 'stretch' },
   card: { backgroundColor: COLORS.surface, borderRadius: 18, borderWidth: 1, borderColor: COLORS.line, padding: 17, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   categoryCard: { flex: 1.2 },
   columnCard: { flex: 1, minWidth: 0 },
-  reportCard: { flex: 0.8, backgroundColor: '#F1F5E9', borderColor: '#E5EDD9', padding: 18 },
+  reportCard: { flex: 0.8, backgroundColor: COLORS.greenSoft, borderColor: COLORS.line, padding: 18 },
   sectionHeading: { marginBottom: 16 },
   sectionTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '700' },
   sectionSubtitle: { color: COLORS.muted, fontSize: 11, lineHeight: 16, marginTop: 4 },
   categoryRow: { marginTop: 12 },
   categoryLabelRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginBottom: 7 },
-  categoryLabel: { flex: 1, color: '#4D5D57', fontSize: 11, fontWeight: '600' },
+  categoryLabel: { flex: 1, color: COLORS.secondaryInk, fontSize: 11, fontWeight: '600' },
   categoryAmount: { color: COLORS.ink, fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
   percentText: { color: COLORS.muted, fontSize: 10, fontWeight: '500' },
-  progressTrack: { height: 6, borderRadius: 8, backgroundColor: '#EDF1EE', overflow: 'hidden' },
-  progressFill: { height: 6, minWidth: 2, borderRadius: 8, backgroundColor: '#88B850' },
+  progressTrack: { height: 6, borderRadius: 8, backgroundColor: COLORS.divider, overflow: 'hidden' },
+  progressFill: { height: 6, minWidth: 2, borderRadius: 8, backgroundColor: COLORS.green },
   reportIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center', marginBottom: 13 },
-  reportKicker: { color: '#72875C', fontWeight: '800', fontSize: 9, letterSpacing: 1 },
+  reportKicker: { color: COLORS.green, fontWeight: '800', fontSize: 9, letterSpacing: 1 },
   reportTitle: { color: COLORS.ink, fontSize: 17, fontWeight: '800', lineHeight: 22, marginTop: 7 },
-  reportCopy: { color: '#647166', fontSize: 12, lineHeight: 18, marginTop: 8 },
+  reportCopy: { color: COLORS.muted, fontSize: 12, lineHeight: 18, marginTop: 8 },
   reportLink: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 15 },
   reportLinkText: { color: COLORS.green, fontWeight: '700', fontSize: 12 },
   transactionsCard: { paddingBottom: 8 },
   listHeader: { gap: 2 },
   headerButtons: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 11 },
   secondaryButton: { backgroundColor: COLORS.lime, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, flex: 1 },
-  secondaryButtonText: { color: COLORS.green, fontWeight: '800', fontSize: 11 },
+  secondaryButtonText: { color: COLORS.onLime, fontWeight: '800', fontSize: 11 },
   clearButton: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: COLORS.line },
   clearButtonText: { color: COLORS.muted, fontSize: 11, fontWeight: '700' },
   filterRow: { gap: 7, paddingBottom: 11, paddingRight: 4 },
   filterChip: { minHeight: 36, justifyContent: 'center', borderWidth: 1, borderColor: COLORS.line, borderRadius: 18, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: COLORS.surface },
-  filterChipActive: { backgroundColor: COLORS.green, borderColor: COLORS.green },
+  filterChipActive: { backgroundColor: COLORS.greenStrong, borderColor: COLORS.greenStrong },
   filterText: { color: COLORS.muted, fontSize: 10, fontWeight: '600' },
-  filterTextActive: { color: COLORS.surface },
-  transactionRow: { flexDirection: 'row', gap: 10, paddingVertical: 13, borderTopWidth: 1, borderTopColor: '#EDF1EE' },
-  transactionIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: '#F1F5F2', alignItems: 'center', justifyContent: 'center' },
+  filterTextActive: { color: COLORS.onGreen },
+  transactionRow: { flexDirection: 'row', gap: 10, paddingVertical: 13, borderTopWidth: 1, borderTopColor: COLORS.divider },
+  transactionIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.subtleSurface, alignItems: 'center', justifyContent: 'center' },
   transactionMain: { flex: 1, minWidth: 0 },
   transactionTitleLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 7 },
   transactionMerchant: { flex: 1, color: COLORS.ink, fontSize: 12, fontWeight: '700' },
   transactionAmount: { color: COLORS.ink, fontSize: 12, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  creditAmount: { color: '#3E8151' },
+  creditAmount: { color: COLORS.income },
   transactionMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 6 },
   transactionDate: { color: COLORS.muted, fontSize: 10, marginRight: 2 },
   sourceBadge: { borderRadius: 5, paddingHorizontal: 6, paddingVertical: 3 },
   sourceSms: { backgroundColor: COLORS.blueSoft },
-  sourceBill: { backgroundColor: '#F1EAFE' },
-  sourceManual: { backgroundColor: '#F0F1F2' },
+  sourceBill: { backgroundColor: COLORS.greenSoft },
+  sourceManual: { backgroundColor: COLORS.subtleSurface },
   sourceText: { color: COLORS.blueInk, fontSize: 8, fontWeight: '800' },
-  categoryPill: { backgroundColor: '#F2F5F3', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
-  categoryPillText: { color: '#61716A', fontSize: 8, fontWeight: '700' },
+  categoryPill: { backgroundColor: COLORS.subtleSurface, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
+  categoryPillText: { color: COLORS.muted, fontSize: 8, fontWeight: '700' },
   transactionBottom: { marginTop: 7, gap: 5 },
   wasteBadge: { alignSelf: 'flex-start', borderRadius: 7, paddingHorizontal: 7, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 4 },
   wasteBadgeActive: { backgroundColor: COLORS.redSoft },
@@ -1373,31 +1375,31 @@ const styles = StyleSheet.create({
   wasteBadgeText: { fontSize: 9, fontWeight: '800' },
   wasteBadgeActiveText: { color: COLORS.redInk },
   wasteBadgeInactiveText: { color: COLORS.green },
-  wasteReason: { color: '#8C5448', fontSize: 10, lineHeight: 15 },
+  wasteReason: { color: COLORS.redInk, fontSize: 10, lineHeight: 15 },
   transactionNote: { color: COLORS.muted, fontSize: 10, marginTop: 5 },
-  emptyHint: { alignItems: 'center', paddingHorizontal: 15, paddingVertical: 22, borderRadius: 14, backgroundColor: '#F8FAF8' },
+  emptyHint: { alignItems: 'center', paddingHorizontal: 15, paddingVertical: 22, borderRadius: 14, backgroundColor: COLORS.subtleSurface },
   emptyIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 9 },
   emptyTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '700', textAlign: 'center' },
   emptyBody: { color: COLORS.muted, fontSize: 11, lineHeight: 16, textAlign: 'center', maxWidth: 280, marginTop: 4 },
   privacyNote: { color: COLORS.muted, textAlign: 'center', fontSize: 10, marginTop: 1, marginBottom: 5 },
-  infoCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 15, backgroundColor: '#EDF4E7', borderWidth: 1, borderColor: '#E0EBD7', borderRadius: 16 },
+  infoCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 15, backgroundColor: COLORS.greenSoft, borderWidth: 1, borderColor: COLORS.line, borderRadius: 16 },
   infoIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
   infoCopy: { flex: 1 },
   infoTitle: { color: COLORS.green, fontSize: 12, fontWeight: '800' },
-  infoBody: { color: '#617265', fontSize: 11, lineHeight: 16, marginTop: 4 },
+  infoBody: { color: COLORS.muted, fontSize: 11, lineHeight: 16, marginTop: 4 },
   sampleChipRow: { gap: 8, paddingBottom: 14 },
-  sampleChip: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FAFCFA' },
+  sampleChip: { borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, paddingHorizontal: 11, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.subtleSurface },
   sampleChipText: { color: COLORS.green, fontSize: 10, fontWeight: '700' },
-  fieldLabel: { color: '#64736D', fontSize: 9, fontWeight: '800', letterSpacing: 0.85, marginBottom: 7, marginTop: 4 },
-  input: { minHeight: 43, borderWidth: 1, borderColor: COLORS.line, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, color: COLORS.ink, fontSize: 12, backgroundColor: '#FCFDFC' },
+  fieldLabel: { color: COLORS.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.85, marginBottom: 7, marginTop: 4 },
+  input: { minHeight: 43, borderWidth: 1, borderColor: COLORS.line, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, color: COLORS.ink, fontSize: 12, backgroundColor: COLORS.subtleSurface },
   smsInput: { minHeight: 138, paddingTop: 12, lineHeight: 18 },
   helperText: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 7, marginBottom: 9 },
   primaryButton: { minHeight: 46, borderRadius: 12, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 12 },
-  primaryButtonText: { color: COLORS.green, fontSize: 12, fontWeight: '800' },
+  primaryButtonText: { color: COLORS.onLime, fontSize: 12, fontWeight: '800' },
   buttonDisabled: { opacity: 0.65 },
   inlineMessage: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9, marginTop: 8 },
   inlineError: { backgroundColor: COLORS.redSoft },
-  inlineWarning: { backgroundColor: COLORS.amber },
+  inlineWarning: { backgroundColor: COLORS.warningSoft },
   inlineSuccess: { backgroundColor: COLORS.greenSoft },
   inlineMessageText: { flex: 1, fontSize: 10, lineHeight: 15 },
   inlineErrorText: { color: COLORS.redInk },
@@ -1409,15 +1411,15 @@ const styles = StyleSheet.create({
   scanCard: { paddingBottom: 18 },
   manualCard: { paddingBottom: 18 },
   cardAccentIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  sampleReceiptButton: { minHeight: 42, backgroundColor: '#F2F6EC', borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, marginTop: 9 },
+  sampleReceiptButton: { minHeight: 42, backgroundColor: COLORS.greenSoft, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, marginTop: 9 },
   sampleReceiptText: { color: COLORS.green, fontSize: 11, fontWeight: '800' },
   smallPrint: { color: COLORS.muted, fontSize: 9, lineHeight: 14, textAlign: 'center', marginTop: 9 },
   formRow: { flexDirection: 'row', gap: 9 },
   formHalf: { flex: 1 },
   manualCategories: { gap: 7, paddingBottom: 10 },
-  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, backgroundColor: '#F7F9F7', borderRadius: 11, marginTop: 13 },
-  checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, borderColor: '#B8C6BE', alignItems: 'center', justifyContent: 'center' },
-  checkboxChecked: { backgroundColor: COLORS.green, borderColor: COLORS.green },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, backgroundColor: COLORS.subtleSurface, borderRadius: 11, marginTop: 13 },
+  checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, borderColor: COLORS.line, alignItems: 'center', justifyContent: 'center' },
+  checkboxChecked: { backgroundColor: COLORS.greenStrong, borderColor: COLORS.greenStrong },
   toggleCopy: { flex: 1 },
   toggleTitle: { color: COLORS.ink, fontSize: 11, fontWeight: '700' },
   toggleDetail: { color: COLORS.muted, fontSize: 9, marginTop: 3 },
@@ -1429,10 +1431,10 @@ const styles = StyleSheet.create({
   receiptDate: { color: COLORS.muted, fontSize: 9, marginTop: 3 },
   receiptTotal: { color: COLORS.ink, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] },
   receiptTotals: { flexDirection: 'row', gap: 8, marginVertical: 11 },
-  receiptSubtotal: { flex: 1, backgroundColor: '#F5F8F5', borderRadius: 9, padding: 9 },
+  receiptSubtotal: { flex: 1, backgroundColor: COLORS.subtleSurface, borderRadius: 9, padding: 9 },
   receiptSubtotalLabel: { color: COLORS.muted, fontSize: 9 },
   receiptSubtotalAmount: { color: COLORS.ink, fontSize: 11, fontWeight: '800', marginTop: 4, fontVariant: ['tabular-nums'] },
-  receiptLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, paddingVertical: 9, borderTopWidth: 1, borderTopColor: '#EDF1EE' },
+  receiptLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, paddingVertical: 9, borderTopWidth: 1, borderTopColor: COLORS.divider },
   receiptLineTitle: { flex: 1 },
   receiptItemName: { color: COLORS.ink, fontSize: 10, fontWeight: '700' },
   receiptGroup: { color: COLORS.muted, fontSize: 9, marginTop: 3 },
@@ -1454,21 +1456,21 @@ const styles = StyleSheet.create({
   messageAvatar: { width: 24, height: 24, borderRadius: 8, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center', marginBottom: 3 },
   messageBubble: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14 },
   assistantBubble: { backgroundColor: COLORS.greenSoft, borderBottomLeftRadius: 4 },
-  userBubble: { backgroundColor: COLORS.green, borderBottomRightRadius: 4 },
+  userBubble: { backgroundColor: COLORS.greenStrong, borderBottomRightRadius: 4 },
   messageText: { color: COLORS.ink, fontSize: 12, lineHeight: 19 },
-  userMessageText: { color: COLORS.surface },
+  userMessageText: { color: COLORS.onGreen },
   typingRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   typingBubble: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 13, backgroundColor: COLORS.greenSoft },
   typingText: { color: COLORS.muted, fontSize: 10 },
   chatContextNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, backgroundColor: COLORS.blueSoft, borderRadius: 10, padding: 9, marginTop: 8 },
   chatContextText: { flex: 1, color: COLORS.blueInk, fontSize: 10, lineHeight: 15 },
-  chatComposer: { borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#FCFDFC' },
+  chatComposer: { borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: COLORS.subtleSurface },
   promptRow: { gap: 7, paddingBottom: 10 },
   promptChip: { minHeight: 34, justifyContent: 'center', borderWidth: 1, borderColor: COLORS.line, borderRadius: 16, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: COLORS.surface },
   promptText: { color: COLORS.green, fontSize: 9, fontWeight: '700' },
   chatInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, borderWidth: 1, borderColor: COLORS.line, borderRadius: 14, paddingLeft: 11, paddingRight: 5, paddingVertical: 5, backgroundColor: COLORS.surface },
   chatInput: { flex: 1, maxHeight: 82, minHeight: 38, color: COLORS.ink, fontSize: 12, lineHeight: 18, paddingTop: 8, paddingBottom: 6 },
-  sendButton: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.green, alignItems: 'center', justifyContent: 'center' },
+  sendButton: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.greenStrong, alignItems: 'center', justifyContent: 'center' },
   sendDisabled: { opacity: 0.4 },
   chatDisclaimer: { color: COLORS.muted, textAlign: 'center', fontSize: 9, lineHeight: 13, marginTop: 8 },
   navOuter: { backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.line, shadowColor: COLORS.green, shadowOpacity: 0.045, shadowRadius: 7, shadowOffset: { width: 0, height: -2 }, elevation: 4 },
@@ -1479,4 +1481,17 @@ const styles = StyleSheet.create({
   navIconSelected: { backgroundColor: COLORS.greenSoft },
   navLabel: { color: COLORS.muted, fontSize: 8, fontWeight: '600' },
   navLabelSelected: { color: COLORS.green, fontWeight: '800' },
-});
+  });
+}
+
+const appStylesCache = new WeakMap<ThemePalette, ReturnType<typeof createAppStyles>>();
+
+function useAppStyles(colors: ThemePalette): ReturnType<typeof createAppStyles> {
+  return useMemo(() => {
+    const cached = appStylesCache.get(colors);
+    if (cached) return cached;
+    const styles = createAppStyles(colors);
+    appStylesCache.set(colors, styles);
+    return styles;
+  }, [colors]);
+}

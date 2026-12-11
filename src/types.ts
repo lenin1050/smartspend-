@@ -16,6 +16,7 @@ export type TransactionSource = 'SMS' | 'Bill Scan' | 'Manual';
 export type TransactionType = 'Debit' | 'Credit';
 export type AccountGroup = 'Cash' | 'Bank Accounts' | 'Cards' | 'UPI / Wallets';
 export type RecurrenceCadence = 'Weekly' | 'Monthly';
+export type ThemeMode = 'light' | 'dark';
 
 export const DEFAULT_ACCOUNT_ID = 'account-cash-default';
 
@@ -120,6 +121,7 @@ export interface AppSettings {
   passcodeEnabled: boolean;
   passcodeSalt: string;
   passcodeHash: string;
+  themeMode: ThemeMode;
 }
 
 export interface ChatMessage {

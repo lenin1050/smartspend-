@@ -64,8 +64,8 @@ export async function requestSmsPermissions(): Promise<SmsPermissionState> {
 
     if (!readGranted) {
       readGranted = (await PermissionsAndroid.request(readPermission, {
-        title: 'Allow SmartSpendAI to read bank SMS?',
-        message: 'SmartSpendAI scans recent inbox messages for bank and UPI transaction alerts so you can track expenses automatically.',
+        title: 'Allow Trackyo to read bank SMS?',
+        message: 'Trackyo scans recent inbox messages for bank and UPI transaction alerts so you can track expenses automatically.',
         buttonPositive: 'Allow',
         buttonNegative: 'Not now',
       })) === PermissionsAndroid.RESULTS.GRANTED;
