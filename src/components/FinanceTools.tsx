@@ -571,6 +571,28 @@ export function FinanceTools({
     setNotice('All Trackyo data has been reset on this device.');
   }
 
+  function renderLocalStorageCard(showBackupActions: boolean): React.JSX.Element {
+    return (
+      <View style={styles.card}>
+        <Heading
+          title="100% Stored Locally on Your Device"
+          subtitle="Zero Server Sync. Your finance data stays on this device."
+        />
+        {showBackupActions ? (
+          <>
+            <View style={styles.actionRow}>
+              <Action label="Export JSON" onPress={() => { void exportData('json'); }} />
+              <Action label="Export CSV" onPress={() => { void exportData('csv'); }} />
+            </View>
+            <Action label="Import JSON backup" onPress={() => { void importData(); }} />
+          </>
+        ) : (
+          <Text style={styles.muted}>Use the backup tools below to export or restore data locally when you choose.</Text>
+        )}
+      </View>
+    );
+  }
+
   function renderMore(): React.JSX.Element {
     const destinations: { key: FinanceToolTarget; label: string; caption: string; icon: keyof typeof MaterialCommunityIcons.glyphMap }[] = [
       { key: 'accounts', label: 'Accounts & wallets', caption: 'Balances, cards, and transfers', icon: 'wallet-outline' },
@@ -580,15 +602,18 @@ export function FinanceTools({
       { key: 'settings', label: 'Settings & backup', caption: 'Export, restore, privacy, and reminders', icon: 'cog-outline' },
     ];
     return (
-      <View style={styles.card}>
-        {destinations.map((destination) => (
-          <Pressable key={destination.key} onPress={() => onNavigate(destination.key)} style={styles.destinationRow}>
-            <View style={styles.iconBox}><MaterialCommunityIcons name={destination.icon} size={21} color={colors.green} /></View>
-            <View style={styles.grow}><Text style={styles.title}>{destination.label}</Text><Text style={styles.muted}>{destination.caption}</Text></View>
-            <MaterialCommunityIcons name="chevron-right" size={22} color={colors.muted} />
-          </Pressable>
-        ))}
-      </View>
+      <>
+        {renderLocalStorageCard(true)}
+        <View style={styles.card}>
+          {destinations.map((destination) => (
+            <Pressable key={destination.key} onPress={() => onNavigate(destination.key)} style={styles.destinationRow}>
+              <View style={styles.iconBox}><MaterialCommunityIcons name={destination.icon} size={21} color={colors.green} /></View>
+              <View style={styles.grow}><Text style={styles.title}>{destination.label}</Text><Text style={styles.muted}>{destination.caption}</Text></View>
+              <MaterialCommunityIcons name="chevron-right" size={22} color={colors.muted} />
+            </Pressable>
+          ))}
+        </View>
+      </>
     );
   }
 
@@ -822,7 +847,7 @@ export function FinanceTools({
           {!data.customCategories.length ? <Text style={[styles.muted, styles.emptyState]}>Your custom categories will appear here.</Text> : null}
           <View style={styles.row}><TextInput value={tagDraft} onChangeText={setTagDraft} placeholder="Add a custom tag" style={[styles.input, styles.half]} /><Action label="Add tag" onPress={addTag} /></View>
           <View style={styles.chipRow}>{data.customTags.map((tag) => <Pressable key={tag} onPress={() => patchData({ customTags: data.customTags.filter((item) => item !== tag) })} style={styles.chip}><Text style={styles.chipText}>#{tag} ×</Text></Pressable>)}</View>
-          {!data.customTags.length ? <Text style={styles.muted}>No custom tags yet.</Text> : null}
+          {!data.customTags.length ? <Text style={[styles.muted, styles.emptyState]}>No custom tags yet.</Text> : null}
         </View>
         <View style={styles.card}>
           <Heading title="Recurring bills" subtitle="Tag regular payments and add them to the ledger when paid." />
@@ -851,6 +876,7 @@ export function FinanceTools({
     const reminderOn = data.settings.dailyReminderEnabled;
     return (
       <>
+        {renderLocalStorageCard(false)}
         <View style={styles.card}>
           <Heading title="Appearance" subtitle="Choose the light or dark colors used throughout Trackyo." />
           <View style={styles.segmentRow}>
@@ -872,7 +898,7 @@ export function FinanceTools({
           <Text style={styles.muted}>Theme preference is encrypted with your local app settings.</Text>
         </View>
         <View style={styles.card}>
-          <Heading title="Backup & restore" subtitle="Your backup stays local until you choose where to save or share it." />
+          <Heading title="Backup & restore" subtitle="Export or restore a local backup. Nothing syncs to a server." />
           <View style={styles.actionRow}><Action label="Export JSON" onPress={() => { void exportData('json'); }} /><Action label="Export CSV" onPress={() => { void exportData('csv'); }} /></View>
           <Action label="Import JSON backup" onPress={() => { void importData(); }} />
           <Text style={styles.muted}>JSON restores accounts, transactions, budgets, rules, and settings. CSV contains a portable transaction ledger.</Text>
@@ -1033,12 +1059,14 @@ function createFinanceStyles(colors: ThemePalette) {
   const DANGER_SOFT = colors.expenseSoft;
   const WARNING = colors.warning;
   const WARNING_SOFT = colors.warningSoft;
+  const INCOME = colors.income;
+  const INCOME_SOFT = colors.incomeSoft;
   return StyleSheet.create({
-  page: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 40, gap: 16, width: '100%', maxWidth: 1050, alignSelf: 'center' },
+  page: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 40, gap: 18, width: '100%', maxWidth: 1050, alignSelf: 'center' },
   pageHeading: { marginBottom: 2 },
   pageTitle: { color: INK, fontSize: 25, fontWeight: '800', letterSpacing: -0.5 },
   pageSubtitle: { color: MUTED, fontSize: 13, lineHeight: 20, marginTop: 5 },
-  card: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, padding: 17, gap: 13, shadowColor: GREEN, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
+  card: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, padding: 18, gap: 14, shadowColor: GREEN, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   heading: { gap: 3, marginBottom: 2 },
   headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   sectionTitle: { color: INK, fontSize: 16, fontWeight: '800' },
@@ -1049,8 +1077,8 @@ function createFinanceStyles(colors: ThemePalette) {
   grow: { flex: 1, gap: 2 },
   input: { minHeight: 44, borderWidth: 1, borderColor: BORDER, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, color: INK, fontSize: 13, backgroundColor: SUBTLE_SURFACE },
   label: { color: MUTED, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
-  action: { minHeight: 44, paddingHorizontal: 15, borderRadius: 11, backgroundColor: GREEN_SOFT, alignItems: 'center', justifyContent: 'center' },
-  actionText: { color: GREEN, fontSize: 12, fontWeight: '800' },
+  action: { minHeight: 44, paddingHorizontal: 15, borderRadius: 11, borderWidth: 1, borderColor: BORDER, backgroundColor: SUBTLE_SURFACE, alignItems: 'center', justifyContent: 'center' },
+  actionText: { color: INK, fontSize: 12, fontWeight: '800' },
   actionDanger: { backgroundColor: DANGER_SOFT },
   actionDangerText: { color: DANGER },
   actionRow: { flexDirection: 'row', gap: 9, flexWrap: 'wrap' },
@@ -1063,21 +1091,21 @@ function createFinanceStyles(colors: ThemePalette) {
   colorSwatch: { width: 25, height: 25, borderRadius: 13, borderWidth: 2, borderColor: SURFACE },
   colorSwatchSelected: { borderColor: INK },
   summaryRow: { flexDirection: 'row', gap: 9 },
-  summaryCard: { flex: 1, minWidth: 0, backgroundColor: SURFACE, borderRadius: 15, borderWidth: 1, borderColor: BORDER, padding: 13, gap: 6, shadowColor: GREEN, shadowOpacity: 0.03, shadowRadius: 7, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
-  summaryAmount: { color: GREEN, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  summaryCard: { flex: 1, minWidth: 0, backgroundColor: SURFACE, borderRadius: 15, borderWidth: 1, borderColor: BORDER, padding: 14, gap: 7, shadowColor: GREEN, shadowOpacity: 0.03, shadowRadius: 7, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  summaryAmount: { color: INK, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] },
   amount: { color: INK, fontSize: 12, fontWeight: '800', textAlign: 'right', fontVariant: ['tabular-nums'] },
   accountIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   itemRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: DIVIDER },
   selectedRow: { backgroundColor: GREEN_SOFT },
   smallButton: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
-  smallButtonText: { color: GREEN, fontSize: 10, fontWeight: '800' },
+  smallButtonText: { color: MUTED, fontSize: 10, fontWeight: '800' },
   notice: { borderRadius: 11, padding: 12, fontSize: 12, lineHeight: 18, borderWidth: 1 },
-  noticeSuccess: { backgroundColor: GREEN_SOFT, borderColor: BORDER, color: GREEN },
+  noticeSuccess: { backgroundColor: INCOME_SOFT, borderColor: BORDER, color: INCOME },
   noticeWarning: { backgroundColor: WARNING_SOFT, borderColor: BORDER, color: WARNING },
   noticeError: { backgroundColor: DANGER_SOFT, borderColor: BORDER, color: DANGER },
-  emptyState: { color: MUTED, backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, borderRadius: 12, padding: 13, textAlign: 'center', lineHeight: 18 },
+  emptyState: { minHeight: 72, color: MUTED, backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, borderRadius: 14, paddingHorizontal: 15, paddingVertical: 16, textAlign: 'center', lineHeight: 18, overflow: 'hidden' },
   destinationRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: DIVIDER },
-  iconBox: { width: 40, height: 40, borderRadius: 13, backgroundColor: GREEN_SOFT, alignItems: 'center', justifyContent: 'center' },
+  iconBox: { width: 40, height: 40, borderRadius: 13, backgroundColor: SUBTLE_SURFACE, alignItems: 'center', justifyContent: 'center' },
   segmentRow: { flexDirection: 'row', backgroundColor: SUBTLE_SURFACE, padding: 4, borderRadius: 12 },
   segment: { flex: 1, minHeight: 44, paddingVertical: 9, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   segmentActive: { backgroundColor: SURFACE, shadowColor: GREEN, shadowOpacity: 0.07, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
@@ -1086,7 +1114,7 @@ function createFinanceStyles(colors: ThemePalette) {
   fab: { width: 40, height: 40, borderRadius: 20, backgroundColor: GREEN_STRONG, alignItems: 'center', justifyContent: 'center' },
   quickCard: { backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, padding: 12, borderRadius: 13, gap: 10 },
   monthStepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
-  stepperText: { color: GREEN, fontSize: 11, fontWeight: '800' },
+  stepperText: { color: MUTED, fontSize: 11, fontWeight: '800' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   calendarCell: { width: '14.2857%', minHeight: 49, padding: 3, alignItems: 'center', justifyContent: 'center' },
   calendarHeader: { minHeight: 27, color: MUTED, fontSize: 10, fontWeight: '800' },

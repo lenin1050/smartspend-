@@ -99,6 +99,21 @@ function displayDate(value: string): string {
     : date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+function normalizeDescription(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function descriptionMatchesTransaction(description: string, transaction: Transaction): boolean {
+  const normalized = normalizeDescription(description);
+  if (normalized.length < 3) return false;
+  const merchant = normalizeDescription(transaction.merchant);
+  const notes = normalizeDescription(transaction.notes);
+  const merchantMatches = merchant.length >= 3
+    && (normalized === merchant || normalized.includes(merchant) || merchant.includes(normalized));
+  const notesMatch = notes.length >= 3 && (normalized.includes(notes) || notes.includes(normalized));
+  return merchantMatches || notesMatch;
+}
+
 function newMessage(role: ChatMessage['role'], text: string): ChatMessage {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -131,7 +146,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [quickAddAmount, setQuickAddAmount] = useState('');
   const [quickAddType, setQuickAddType] = useState<TransactionType>('Debit');
   const [quickAddCategory, setQuickAddCategory] = useState<string>('Food & Dining');
+  const [quickAddCategoryExplicit, setQuickAddCategoryExplicit] = useState(false);
   const [quickAddAccountId, setQuickAddAccountId] = useState('');
+  const [quickAddAccountExplicit, setQuickAddAccountExplicit] = useState(false);
   const [quickAddNote, setQuickAddNote] = useState('');
   const [quickAddFeedback, setQuickAddFeedback] = useState<{ message: string; tone: 'error' | 'success' | 'warning' } | null>(null);
   const { width } = useWindowDimensions();
@@ -189,6 +206,55 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       })
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [data.transactions, dashboardFilter]);
+
+  const quickAddCategoryOptions = useMemo(
+    () => quickAddType === 'Debit'
+      ? [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)]
+      : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)],
+    [data.customCategories, quickAddType],
+  );
+  const quickAddHistoryMatch = useMemo(
+    () => [...data.transactions]
+      .filter((transaction) => transaction.type === quickAddType && descriptionMatchesTransaction(quickAddNote, transaction))
+      .sort((left, right) => right.date.localeCompare(left.date))[0] ?? null,
+    [data.transactions, quickAddNote, quickAddType],
+  );
+  const suggestedQuickAddCategory = quickAddHistoryMatch
+    && quickAddCategoryOptions.includes(quickAddHistoryMatch.category)
+    ? quickAddHistoryMatch.category
+    : '';
+  const matchingQuickAddRuleCategory = categoryFromMerchantRules(quickAddNote, data.merchantRules);
+  const suggestedQuickAddAccountId = quickAddHistoryMatch
+    && data.accounts.some((account) => account.id === quickAddHistoryMatch.accountId)
+    ? quickAddHistoryMatch.accountId
+    : '';
+  const selectedQuickAddCategory = quickAddCategoryExplicit
+    ? quickAddCategory
+    : matchingQuickAddRuleCategory ?? (suggestedQuickAddCategory || quickAddCategory);
+  const fallbackQuickAddAccountId = data.accounts.some((account) => account.id === quickAddAccountId)
+    ? quickAddAccountId
+    : data.settings.defaultAccountId;
+  const selectedQuickAddAccountId = !quickAddAccountExplicit && suggestedQuickAddAccountId
+    ? suggestedQuickAddAccountId
+    : fallbackQuickAddAccountId;
+  const upcomingRecurringBills = useMemo(() => {
+    const today = new Date();
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    const weekAhead = todayStart + 7 * 24 * 60 * 60 * 1000;
+    return data.recurringBills
+      .filter((bill) => bill.isActive)
+      .map((bill) => ({
+        bill,
+        dueAt: new Date(`${bill.nextDueDate}T00:00:00`).getTime(),
+      }))
+      .filter(({ dueAt }) => Number.isFinite(dueAt) && dueAt <= weekAhead)
+      .sort((left, right) => left.dueAt - right.dueAt)
+      .slice(0, 3)
+      .map(({ bill, dueAt }) => ({
+        bill,
+        daysUntil: Math.ceil((dueAt - todayStart) / (24 * 60 * 60 * 1000)),
+      }));
+  }, [data.recurringBills]);
 
   function updateData(updater: (current: AppData) => AppData): void {
     applyData(updater);
@@ -328,9 +394,6 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const selectedManualAccountId = data.accounts.some((account) => account.id === manualAccountId)
     ? manualAccountId
     : data.settings.defaultAccountId;
-  const selectedQuickAddAccountId = data.accounts.some((account) => account.id === quickAddAccountId)
-    ? quickAddAccountId
-    : data.settings.defaultAccountId;
 
   function parseReceiptInput(text = receiptOcrText): void {
     setBillStatus('');
@@ -403,11 +466,14 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     }
 
     const note = quickAddNote.trim();
+    const category = quickAddCategoryExplicit
+      ? selectedQuickAddCategory
+      : categoryFromMerchantRules(note, data.merchantRules) ?? selectedQuickAddCategory;
     const transaction = makeTransaction({
-      merchant: note || quickAddCategory,
+      merchant: note || selectedQuickAddCategory,
       amount,
       date: todayString(),
-      category: categoryFromMerchantRules(note, data.merchantRules) ?? quickAddCategory,
+      category,
       source: 'Manual',
       type: quickAddType,
       accountId: selectedQuickAddAccountId,
@@ -423,6 +489,10 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
 
     setQuickAddAmount('');
     setQuickAddNote('');
+    setQuickAddCategory(category);
+    setQuickAddCategoryExplicit(false);
+    setQuickAddAccountId(selectedQuickAddAccountId);
+    setQuickAddAccountExplicit(false);
     setQuickAddFeedback({
       message: `${quickAddType === 'Debit' ? 'Expense' : 'Income'} saved on this device.`,
       tone: 'success',
@@ -475,7 +545,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             accessibilityLabel="Trackyo"
             style={styles.brandLogo}
           />
-          <Text style={styles.brandCaption}>YOUR MONEY, IN FOCUS</Text>
+          {wide ? <Text style={styles.brandCaption}>YOUR MONEY, IN FOCUS</Text> : null}
         </View>
         <View style={styles.localBadge}>
           <View style={styles.onlineDot} />
@@ -496,9 +566,35 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
 
   function renderDashboard(): React.JSX.Element {
     const filters: DashboardFilter[] = ['All', 'Wasteful', ...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)];
-    const quickAddCategories = quickAddType === 'Debit'
-      ? [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)]
-      : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)];
+    const categoryUsage = new Map<string, number>();
+    const accountUsage = new Map<string, number>();
+    data.transactions.forEach((transaction) => {
+      if (transaction.type === quickAddType) {
+        categoryUsage.set(transaction.category, (categoryUsage.get(transaction.category) ?? 0) + 1);
+      }
+      accountUsage.set(transaction.accountId, (accountUsage.get(transaction.accountId) ?? 0) + 1);
+    });
+    const quickAddCategories = [...quickAddCategoryOptions].sort(
+      (left, right) => (categoryUsage.get(right) ?? 0) - (categoryUsage.get(left) ?? 0)
+        || quickAddCategoryOptions.indexOf(left) - quickAddCategoryOptions.indexOf(right),
+    );
+    const quickAddAccounts = [...data.accounts].sort(
+      (left, right) => (accountUsage.get(right.id) ?? 0) - (accountUsage.get(left.id) ?? 0)
+        || data.accounts.indexOf(left) - data.accounts.indexOf(right),
+    );
+    const commonAmounts = [100, 250, 500, 1000, 2000];
+    const currentMonth = todayString().slice(0, 7);
+    const dashboardBudgets = data.budgets
+      .filter((budget) => budget.month === currentMonth)
+      .slice(0, 2)
+      .map((budget) => {
+        const spent = data.transactions
+          .filter((transaction) => transaction.type === 'Debit'
+            && transaction.date.slice(0, 7) === currentMonth
+            && (!budget.category || transaction.category === budget.category))
+          .reduce((sum, transaction) => sum + transaction.amount, 0);
+        return { budget, spent, ratio: spent / budget.amount };
+      });
     const topCategoryShare = totals.total && totals.topCategory
       ? Math.round((totals.topCategory.amount / totals.total) * 100)
       : 0;
@@ -550,6 +646,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                   onPress={() => {
                     setQuickAddType(type);
                     setQuickAddCategory(type === 'Debit' ? 'Food & Dining' : 'Salary');
+                    setQuickAddCategoryExplicit(false);
                     setQuickAddFeedback(null);
                   }}
                   style={[styles.quickAddTypeButton, quickAddType === type && styles.quickAddTypeButtonActive]}
@@ -565,17 +662,37 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             </Pressable>
           </View>
           <View style={styles.quickAddSelectorRow}>
+            <Text style={styles.quickAddLabel}>AMOUNT</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickAddChoices}>
+              {commonAmounts.map((amount) => {
+                const active = Number(quickAddAmount.replace(/,/g, '')) === amount;
+                return (
+                  <Pressable
+                    key={amount}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Set amount to ₹${amount}`}
+                    accessibilityState={{ selected: active }}
+                    onPress={() => { setQuickAddAmount(String(amount)); setQuickAddFeedback(null); }}
+                    style={[styles.filterChip, styles.quickAddChip, active && styles.filterChipActive]}
+                  >
+                    <Text style={[styles.filterText, active && styles.filterTextActive]}>₹{amount.toLocaleString('en-IN')}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+          <View style={styles.quickAddSelectorRow}>
             <Text style={styles.quickAddLabel}>CATEGORY</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickAddChoices}>
               {quickAddCategories.map((category) => (
                 <Pressable
                   key={category}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: quickAddCategory === category }}
-                  onPress={() => setQuickAddCategory(category)}
-                  style={[styles.filterChip, styles.quickAddChip, quickAddCategory === category && styles.filterChipActive]}
+                  accessibilityState={{ selected: selectedQuickAddCategory === category }}
+                  onPress={() => { setQuickAddCategory(category); setQuickAddCategoryExplicit(true); }}
+                  style={[styles.filterChip, styles.quickAddChip, selectedQuickAddCategory === category && styles.filterChipActive]}
                 >
-                  <Text style={[styles.filterText, quickAddCategory === category && styles.filterTextActive]}>{category}</Text>
+                  <Text style={[styles.filterText, selectedQuickAddCategory === category && styles.filterTextActive]}>{category}</Text>
                 </Pressable>
               ))}
             </ScrollView>
@@ -583,12 +700,12 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
           <View style={styles.quickAddSelectorRow}>
             <Text style={styles.quickAddLabel}>ACCOUNT</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickAddChoices}>
-              {data.accounts.map((account) => (
+              {quickAddAccounts.map((account) => (
                 <Pressable
                   key={account.id}
                   accessibilityRole="button"
                   accessibilityState={{ selected: selectedQuickAddAccountId === account.id }}
-                  onPress={() => setQuickAddAccountId(account.id)}
+                  onPress={() => { setQuickAddAccountId(account.id); setQuickAddAccountExplicit(true); }}
                   style={[styles.filterChip, styles.quickAddChip, selectedQuickAddAccountId === account.id && styles.filterChipActive]}
                 >
                   <Text style={[styles.filterText, selectedQuickAddAccountId === account.id && styles.filterTextActive]}>{account.name}</Text>
@@ -607,6 +724,29 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               style={styles.quickAddNoteInput}
             />
           </View>
+          {quickAddHistoryMatch ? (
+            <View style={styles.quickAddSuggestion}>
+              <Text style={styles.quickAddSuggestionText}>
+                Past match: {quickAddHistoryMatch.merchant}
+                {suggestedQuickAddCategory ? ` · ${suggestedQuickAddCategory}` : ''}
+                {suggestedQuickAddAccountId ? ` · ${data.accounts.find((account) => account.id === suggestedQuickAddAccountId)?.name ?? ''}` : ''}
+              </Text>
+              {(quickAddCategoryExplicit || quickAddAccountExplicit) && (suggestedQuickAddCategory || suggestedQuickAddAccountId) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    if (suggestedQuickAddCategory) setQuickAddCategory(suggestedQuickAddCategory);
+                    if (suggestedQuickAddAccountId) setQuickAddAccountId(suggestedQuickAddAccountId);
+                    setQuickAddCategoryExplicit(false);
+                    setQuickAddAccountExplicit(false);
+                  }}
+                  style={styles.quickAddSuggestionAction}
+                >
+                  <Text style={styles.quickAddSuggestionActionText}>Use suggestion</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
           {quickAddFeedback ? <InlineMessage message={quickAddFeedback.message} tone={quickAddFeedback.tone} /> : null}
         </View>
 
@@ -620,6 +760,47 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             tone="blue"
             detail={totals.topCategory?.amount ? totals.topCategory.category : 'No activity yet'}
           />
+        </View>
+
+        <View style={[styles.card, styles.budgetSnapshotCard]}>
+          <View style={styles.budgetSnapshotHeader}>
+            <View>
+              <Text style={styles.budgetSnapshotTitle}>Monthly budget</Text>
+              <Text style={styles.budgetSnapshotSubtitle}>This month’s caps and progress</Text>
+            </View>
+            <Pressable accessibilityRole="button" onPress={() => router.navigate('/(tabs)/budgets')} style={styles.budgetSnapshotAction}>
+              <Text style={styles.budgetSnapshotActionText}>{dashboardBudgets.length ? 'Manage' : 'Set a cap'}</Text>
+            </Pressable>
+          </View>
+          {dashboardBudgets.length ? dashboardBudgets.map(({ budget, spent, ratio }) => (
+            <View key={budget.id} style={styles.budgetSnapshotRow}>
+              <View style={styles.budgetSnapshotValues}>
+                <Text style={styles.budgetSnapshotCategory}>{budget.category ?? 'All categories'}</Text>
+                <Text style={styles.budgetSnapshotAmount}>{formatInr(spent)} / {formatInr(budget.amount)}</Text>
+              </View>
+              <View style={styles.progressTrack}>
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.min(100, ratio * 100)}%`,
+                      backgroundColor: ratio >= 1 ? COLORS.expense : ratio >= 0.8 ? COLORS.warning : COLORS.green,
+                    },
+                  ]}
+                />
+              </View>
+              {ratio >= 0.8 ? (
+                <Text style={[styles.budgetSnapshotStatus, ratio >= 1 && styles.budgetSnapshotOver]}>
+                  {ratio >= 1 ? 'Over cap' : 'Near cap'}
+                </Text>
+              ) : null}
+            </View>
+          )) : (
+            <View style={styles.budgetSnapshotEmpty}>
+              <MaterialCommunityIcons name="chart-donut" size={18} color={COLORS.muted} />
+              <Text style={styles.budgetSnapshotEmptyText}>No monthly caps yet. Add one to keep spending on track.</Text>
+            </View>
+          )}
         </View>
 
         <View>
@@ -686,6 +867,48 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             </Pressable>
           </View>
         </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open local backup and restore"
+          onPress={() => router.navigate('/(tabs)/more')}
+          style={styles.infoCard}
+        >
+          <View style={styles.infoIcon}><MaterialCommunityIcons name="shield-lock-outline" size={20} color={COLORS.green} /></View>
+          <View style={styles.infoCopy}>
+            <Text style={styles.infoTitle}>100% Stored Locally on Your Device</Text>
+            <Text style={styles.infoBody}>Zero Server Sync. Tap for local backup, export, and restore options.</Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={22} color={COLORS.green} />
+        </Pressable>
+
+        {upcomingRecurringBills.length ? (
+          <View style={styles.card}>
+            <SectionHeading title="Upcoming payments" subtitle="Local reminders · due within 7 days" />
+            {upcomingRecurringBills.map(({ bill, daysUntil }) => (
+              <View key={bill.id} style={styles.recurringPromptRow}>
+                <View style={styles.recurringPromptCopy}>
+                  <Text style={styles.recurringPromptTitle} numberOfLines={1}>{bill.title}</Text>
+                  <Text style={styles.recurringPromptMeta}>{bill.category} · {bill.cadence}</Text>
+                </View>
+                <View style={styles.recurringPromptValue}>
+                  <Text style={styles.recurringPromptAmount}>{formatInr(bill.amount)}</Text>
+                  <Text style={[styles.recurringPromptDue, daysUntil < 0 && styles.recurringPromptOverdue]}>
+                    {daysUntil < 0
+                      ? `Overdue ${Math.abs(daysUntil)}d`
+                      : daysUntil === 0
+                        ? 'Due today'
+                        : `Due in ${daysUntil}d`}
+                  </Text>
+                </View>
+              </View>
+            ))}
+            <Pressable style={styles.reportLink} onPress={() => router.navigate('/(tabs)/budgets')}>
+              <Text style={styles.reportLinkText}>Review recurring payments</Text>
+              <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.green} />
+            </Pressable>
+          </View>
+        ) : null}
 
         <View style={[styles.twoColumnRow, wide && styles.twoColumnWide]}>
           <View style={[styles.card, styles.categoryCard, wide && styles.columnCard]}>
@@ -1071,9 +1294,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       ) : null}
       {hydrated && data.settings.dailyReminderEnabled && !data.transactions.some((transaction) => transaction.date === todayString()) ? (
         <Pressable onPress={() => router.navigate('/(tabs)/transactions')} style={styles.reminderBanner}>
-          <MaterialCommunityIcons name="calendar-check-outline" size={16} color={COLORS.green} />
+          <MaterialCommunityIcons name="calendar-check-outline" size={16} color={COLORS.amberInk} />
           <Text style={styles.reminderBannerText}>A gentle reminder to log today’s spending.</Text>
-          <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.green} />
+          <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.amberInk} />
         </Pressable>
       ) : null}
       {!hydrated ? (
@@ -1131,8 +1354,8 @@ function MetricCard({
   const { colors } = useTheme();
   const COLORS = colors;
   const styles = useAppStyles(colors);
-  const iconColor = tone === 'green' ? COLORS.green : tone === 'amber' ? COLORS.amberInk : COLORS.blueInk;
-  const iconBackground = tone === 'green' ? COLORS.greenSoft : tone === 'amber' ? COLORS.amber : COLORS.blueSoft;
+  const iconColor = tone === 'green' ? COLORS.income : tone === 'amber' ? COLORS.amberInk : COLORS.blueInk;
+  const iconBackground = tone === 'green' ? COLORS.incomeSoft : tone === 'amber' ? COLORS.amber : COLORS.blueSoft;
   return (
     <View style={styles.metricCard}>
       <View style={[styles.metricIcon, { backgroundColor: iconBackground }]}><MaterialCommunityIcons name={icon} size={17} color={iconColor} /></View>
@@ -1160,7 +1383,7 @@ function EmptyHint({ title, body }: { title: string; body: string }): React.JSX.
   const styles = useAppStyles(colors);
   return (
     <View style={styles.emptyHint}>
-      <View style={styles.emptyIcon}><MaterialCommunityIcons name="sprout-outline" size={20} color={COLORS.green} /></View>
+      <View style={styles.emptyIcon}><MaterialCommunityIcons name="sprout-outline" size={20} color={COLORS.blueInk} /></View>
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyBody}>{body}</Text>
     </View>
@@ -1175,7 +1398,7 @@ function InlineMessage({ message, tone }: { message: string; tone: 'error' | 'su
   const warning = tone === 'warning';
   return (
     <View style={[styles.inlineMessage, error ? styles.inlineError : warning ? styles.inlineWarning : styles.inlineSuccess]}>
-      <MaterialCommunityIcons name={error ? 'alert-circle-outline' : warning ? 'information-outline' : 'check-circle-outline'} size={16} color={error ? COLORS.redInk : warning ? COLORS.amberInk : COLORS.green} />
+      <MaterialCommunityIcons name={error ? 'alert-circle-outline' : warning ? 'information-outline' : 'check-circle-outline'} size={16} color={error ? COLORS.redInk : warning ? COLORS.amberInk : COLORS.income} />
       <Text style={[styles.inlineMessageText, error ? styles.inlineErrorText : warning ? styles.inlineWarningText : styles.inlineSuccessText]}>{message}</Text>
     </View>
   );
@@ -1196,7 +1419,7 @@ function TransactionRow({ transaction, onToggle }: { transaction: Transaction; o
         <MaterialCommunityIcons
           name={transaction.type === 'Credit' ? 'arrow-bottom-left' : 'arrow-top-right'}
           size={18}
-          color={transaction.type === 'Credit' ? COLORS.green : COLORS.ink}
+          color={transaction.type === 'Credit' ? COLORS.income : COLORS.ink}
         />
       </View>
       <View style={styles.transactionMain}>
@@ -1213,7 +1436,7 @@ function TransactionRow({ transaction, onToggle }: { transaction: Transaction; o
         </View>
         <View style={styles.transactionBottom}>
           <Pressable onPress={onToggle} style={[styles.wasteBadge, transaction.isWasteful ? styles.wasteBadgeActive : styles.wasteBadgeInactive]}>
-            <MaterialCommunityIcons name={transaction.isWasteful ? 'alert-circle' : 'check-circle-outline'} size={13} color={transaction.isWasteful ? COLORS.redInk : COLORS.green} />
+            <MaterialCommunityIcons name={transaction.isWasteful ? 'alert-circle' : 'check-circle-outline'} size={13} color={transaction.isWasteful ? COLORS.redInk : COLORS.income} />
             <Text style={[styles.wasteBadgeText, transaction.isWasteful ? styles.wasteBadgeActiveText : styles.wasteBadgeInactiveText]}>
               {transaction.isWasteful ? 'Wasteful' : 'Essential'}
             </Text>
@@ -1238,13 +1461,13 @@ function createAppStyles(COLORS: ThemePalette) {
   brandLockup: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   brandLogo: { width: 49, height: 58, borderRadius: 8 },
   brandCaption: { color: COLORS.muted, fontSize: 9, fontWeight: '700', letterSpacing: 1.15 },
-  localBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.greenSoft, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 20 },
+  localBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: COLORS.incomeSoft, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 20 },
   onlineDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: COLORS.income },
-  localBadgeText: { color: COLORS.green, fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
+  localBadgeText: { color: COLORS.income, fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
   storageWarning: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: COLORS.redSoft },
   storageWarningText: { flex: 1, color: COLORS.redInk, fontSize: 12, lineHeight: 17 },
-  reminderBanner: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 15, backgroundColor: COLORS.greenSoft },
-  reminderBannerText: { flex: 1, color: COLORS.green, fontSize: 11, fontWeight: '700' },
+  reminderBanner: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 15, backgroundColor: COLORS.warningSoft },
+  reminderBannerText: { flex: 1, color: COLORS.amberInk, fontSize: 11, fontWeight: '700' },
   screenWrap: { flex: 1 },
   lockScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 13 },
   lockIcon: { width: 58, height: 58, borderRadius: 19, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
@@ -1253,31 +1476,45 @@ function createAppStyles(COLORS: ThemePalette) {
   lockInput: { width: '100%', maxWidth: 280, minHeight: 48, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, backgroundColor: COLORS.surface, paddingHorizontal: 14, color: COLORS.ink, textAlign: 'center', letterSpacing: 4, fontSize: 18 },
   lockError: { color: COLORS.redInk, fontSize: 11 },
   lockButton: { width: '100%', maxWidth: 280, minHeight: 46, borderRadius: 12, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
-  lockButtonText: { color: COLORS.green, fontSize: 13, fontWeight: '800' },
+  lockButtonText: { color: COLORS.onLime, fontSize: 13, fontWeight: '800' },
   loadingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   loadingText: { color: COLORS.muted, fontSize: 13 },
-  pageContent: { paddingHorizontal: 16, paddingTop: 23, paddingBottom: 26, gap: 14 },
-  widePageContent: { width: '100%', maxWidth: 1080, alignSelf: 'center', paddingHorizontal: 30, paddingTop: 28, gap: 17 },
-  narrowPageContent: { width: '100%', maxWidth: 780, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 28, gap: 17 },
+  pageContent: { paddingHorizontal: 16, paddingTop: 23, paddingBottom: 26, gap: 16 },
+  widePageContent: { width: '100%', maxWidth: 1080, alignSelf: 'center', paddingHorizontal: 30, paddingTop: 28, gap: 18 },
+  narrowPageContent: { width: '100%', maxWidth: 780, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 28, gap: 18 },
   pageTitle: { marginBottom: 2 },
   pageHeading: { color: COLORS.ink, fontSize: 25, fontWeight: '800', letterSpacing: -0.8 },
   pageSubtitle: { color: COLORS.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
-  heroCard: { backgroundColor: COLORS.heroBackground, borderRadius: 21, padding: 21, overflow: 'hidden' },
-  heroWide: { padding: 25 },
+  heroCard: { backgroundColor: COLORS.heroBackground, borderWidth: 1, borderColor: COLORS.line, borderTopWidth: 3, borderTopColor: COLORS.greenStrong, borderRadius: 21, padding: 24, overflow: 'hidden' },
+  heroWide: { padding: 27 },
   heroTopline: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   heroEyebrow: { color: COLORS.heroMuted, fontSize: 10, fontWeight: '700', letterSpacing: 1.05 },
-  heroAmount: { color: COLORS.onGreen, fontSize: 35, fontWeight: '800', marginTop: 8, letterSpacing: -1.2, fontVariant: ['tabular-nums'] },
+  heroAmount: { color: COLORS.heroAmount, fontSize: 38, fontWeight: '800', marginTop: 8, letterSpacing: -1.2, fontVariant: ['tabular-nums'] },
   heroIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: COLORS.heroIconBackground, alignItems: 'center', justifyContent: 'center' },
   heroDivider: { height: 1, backgroundColor: COLORS.heroDivider, marginVertical: 17 },
   heroFoot: { flexDirection: 'row', justifyContent: 'space-between' },
   heroFootText: { color: COLORS.heroMuted, fontSize: 11, fontWeight: '600' },
-  metricGrid: { flexDirection: 'row', gap: 9 },
+  metricGrid: { flexDirection: 'row', gap: 10 },
   metricGridWide: { gap: 13 },
-  metricCard: { flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 16, padding: 13, borderWidth: 1, borderColor: COLORS.line, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
+  metricCard: { flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: COLORS.line, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   metricIcon: { width: 30, height: 30, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
   metricLabel: { color: COLORS.muted, fontSize: 10, lineHeight: 14, fontWeight: '600', minHeight: 27 },
   metricAmount: { color: COLORS.ink, fontSize: 14, fontWeight: '800', marginTop: 3, fontVariant: ['tabular-nums'] },
   metricDetail: { color: COLORS.muted, fontSize: 10, marginTop: 4, minHeight: 14 },
+  budgetSnapshotCard: { gap: 11 },
+  budgetSnapshotHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  budgetSnapshotTitle: { color: COLORS.ink, fontSize: 15, fontWeight: '800' },
+  budgetSnapshotSubtitle: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
+  budgetSnapshotAction: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10 },
+  budgetSnapshotActionText: { color: COLORS.green, fontSize: 10, fontWeight: '800' },
+  budgetSnapshotRow: { gap: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: COLORS.divider },
+  budgetSnapshotValues: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
+  budgetSnapshotCategory: { flex: 1, color: COLORS.secondaryInk, fontSize: 11, fontWeight: '700' },
+  budgetSnapshotAmount: { color: COLORS.ink, fontSize: 10, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  budgetSnapshotStatus: { color: COLORS.warning, fontSize: 9, fontWeight: '700' },
+  budgetSnapshotOver: { color: COLORS.expense },
+  budgetSnapshotEmpty: { flexDirection: 'row', alignItems: 'center', gap: 9, borderTopWidth: 1, borderTopColor: COLORS.divider, paddingTop: 10 },
+  budgetSnapshotEmptyText: { flex: 1, color: COLORS.muted, fontSize: 10, lineHeight: 15 },
   quickAccessHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 9 },
   quickAccessTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '700' },
   quickAccessSubtitle: { color: COLORS.muted, fontSize: 9 },
@@ -1297,12 +1534,12 @@ function createAppStyles(COLORS: ThemePalette) {
   quickAccessTopCategory: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 5, borderTopWidth: 1, borderTopColor: COLORS.line, marginTop: 9, paddingTop: 7 },
   quickAccessTopLabel: { color: COLORS.muted, fontSize: 8, fontWeight: '700' },
   quickAccessTopValue: { flex: 1, color: COLORS.green, fontSize: 9, fontWeight: '700', textAlign: 'right', fontVariant: ['tabular-nums'] },
-  quickAddCard: { backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: COLORS.line, padding: 13, gap: 9, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
+  quickAddCard: { backgroundColor: COLORS.surface, borderRadius: 16, borderWidth: 1, borderColor: COLORS.line, borderTopWidth: 3, borderTopColor: COLORS.greenStrong, padding: 15, gap: 10, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   quickAddHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
-  quickAddTitle: { color: COLORS.ink, fontSize: 15, fontWeight: '800' },
+  quickAddTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '800' },
   quickAddSubtitle: { color: COLORS.muted, fontSize: 9 },
-  quickAddControls: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  quickAddAmountWrap: { flex: 1, minWidth: 70, height: 42, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, backgroundColor: COLORS.subtleSurface, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  quickAddControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  quickAddAmountWrap: { flex: 1, minWidth: 70, height: 46, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, backgroundColor: COLORS.subtleSurface, flexDirection: 'row', alignItems: 'center', gap: 5 },
   quickAddCurrency: { color: COLORS.green, fontSize: 14, fontWeight: '800' },
   quickAddAmountInput: { flex: 1, minWidth: 0, height: '100%', color: COLORS.ink, fontSize: 13, fontWeight: '700', paddingVertical: 0, fontVariant: ['tabular-nums'] },
   quickAddTypeToggle: { flexDirection: 'row', borderRadius: 10, padding: 3, backgroundColor: COLORS.subtleSurface },
@@ -1310,21 +1547,33 @@ function createAppStyles(COLORS: ThemePalette) {
   quickAddTypeButtonActive: { backgroundColor: COLORS.greenStrong },
   quickAddTypeText: { color: COLORS.muted, fontSize: 9, fontWeight: '700' },
   quickAddTypeTextActive: { color: COLORS.onGreen },
-  quickAddButton: { minWidth: 48, minHeight: 42, borderRadius: 10, paddingHorizontal: 10, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
+  quickAddButton: { minWidth: 54, minHeight: 46, borderRadius: 10, paddingHorizontal: 12, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },
   quickAddButtonText: { color: COLORS.onLime, fontSize: 11, fontWeight: '800' },
   quickAddSelectorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   quickAddLabel: { width: 52, color: COLORS.muted, fontSize: 8, fontWeight: '800', letterSpacing: 0.4 },
   quickAddChoices: { flexDirection: 'row', gap: 5, paddingRight: 4 },
   quickAddChip: { paddingHorizontal: 9, paddingVertical: 6 },
+  quickAddSuggestion: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: COLORS.greenSoft },
+  quickAddSuggestionText: { flex: 1, minWidth: 150, color: COLORS.secondaryInk, fontSize: 9, lineHeight: 14 },
+  quickAddSuggestionAction: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 8 },
+  quickAddSuggestionActionText: { color: COLORS.green, fontSize: 9, fontWeight: '800' },
   quickAddNoteWrap: { minHeight: 38, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, justifyContent: 'center', backgroundColor: COLORS.subtleSurface },
   quickAddNoteInput: { minHeight: 36, color: COLORS.ink, fontSize: 10, paddingVertical: 7 },
+  recurringPromptRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, borderTopWidth: 1, borderTopColor: COLORS.divider },
+  recurringPromptCopy: { flex: 1, minWidth: 0, gap: 3 },
+  recurringPromptTitle: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  recurringPromptMeta: { color: COLORS.muted, fontSize: 9 },
+  recurringPromptValue: { alignItems: 'flex-end', gap: 3 },
+  recurringPromptAmount: { color: COLORS.ink, fontSize: 11, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  recurringPromptDue: { color: COLORS.warning, fontSize: 9, fontWeight: '700' },
+  recurringPromptOverdue: { color: COLORS.expense },
   twoColumnRow: { gap: 13 },
   twoColumnWide: { flexDirection: 'row', alignItems: 'stretch' },
-  card: { backgroundColor: COLORS.surface, borderRadius: 18, borderWidth: 1, borderColor: COLORS.line, padding: 17, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
+  card: { backgroundColor: COLORS.surface, borderRadius: 18, borderWidth: 1, borderColor: COLORS.line, padding: 18, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   categoryCard: { flex: 1.2 },
   columnCard: { flex: 1, minWidth: 0 },
-  reportCard: { flex: 0.8, backgroundColor: COLORS.greenSoft, borderColor: COLORS.line, padding: 18 },
-  sectionHeading: { marginBottom: 16 },
+  reportCard: { flex: 0.8, backgroundColor: COLORS.subtleSurface, borderColor: COLORS.line, padding: 18 },
+  sectionHeading: { marginBottom: 12 },
   sectionTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '700' },
   sectionSubtitle: { color: COLORS.muted, fontSize: 11, lineHeight: 16, marginTop: 4 },
   categoryRow: { marginTop: 12 },
@@ -1363,7 +1612,7 @@ function createAppStyles(COLORS: ThemePalette) {
   transactionDate: { color: COLORS.muted, fontSize: 10, marginRight: 2 },
   sourceBadge: { borderRadius: 5, paddingHorizontal: 6, paddingVertical: 3 },
   sourceSms: { backgroundColor: COLORS.blueSoft },
-  sourceBill: { backgroundColor: COLORS.greenSoft },
+  sourceBill: { backgroundColor: COLORS.blueSoft },
   sourceManual: { backgroundColor: COLORS.subtleSurface },
   sourceText: { color: COLORS.blueInk, fontSize: 8, fontWeight: '800' },
   categoryPill: { backgroundColor: COLORS.subtleSurface, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3 },
@@ -1371,16 +1620,16 @@ function createAppStyles(COLORS: ThemePalette) {
   transactionBottom: { marginTop: 7, gap: 5 },
   wasteBadge: { alignSelf: 'flex-start', borderRadius: 7, paddingHorizontal: 7, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', gap: 4 },
   wasteBadgeActive: { backgroundColor: COLORS.redSoft },
-  wasteBadgeInactive: { backgroundColor: COLORS.greenSoft },
+  wasteBadgeInactive: { backgroundColor: COLORS.incomeSoft },
   wasteBadgeText: { fontSize: 9, fontWeight: '800' },
   wasteBadgeActiveText: { color: COLORS.redInk },
-  wasteBadgeInactiveText: { color: COLORS.green },
+  wasteBadgeInactiveText: { color: COLORS.income },
   wasteReason: { color: COLORS.redInk, fontSize: 10, lineHeight: 15 },
   transactionNote: { color: COLORS.muted, fontSize: 10, marginTop: 5 },
-  emptyHint: { alignItems: 'center', paddingHorizontal: 15, paddingVertical: 22, borderRadius: 14, backgroundColor: COLORS.subtleSurface },
-  emptyIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 9 },
-  emptyTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '700', textAlign: 'center' },
-  emptyBody: { color: COLORS.muted, fontSize: 11, lineHeight: 16, textAlign: 'center', maxWidth: 280, marginTop: 4 },
+  emptyHint: { minHeight: 142, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 20, borderWidth: 1, borderColor: COLORS.line, borderRadius: 16, backgroundColor: COLORS.subtleSurface },
+  emptyIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: COLORS.blueSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+  emptyTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '800', textAlign: 'center' },
+  emptyBody: { color: COLORS.muted, fontSize: 11, lineHeight: 17, textAlign: 'center', maxWidth: 300, marginTop: 5 },
   privacyNote: { color: COLORS.muted, textAlign: 'center', fontSize: 10, marginTop: 1, marginBottom: 5 },
   infoCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 15, backgroundColor: COLORS.greenSoft, borderWidth: 1, borderColor: COLORS.line, borderRadius: 16 },
   infoIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: COLORS.surface, alignItems: 'center', justifyContent: 'center' },
@@ -1400,19 +1649,19 @@ function createAppStyles(COLORS: ThemePalette) {
   inlineMessage: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9, marginTop: 8 },
   inlineError: { backgroundColor: COLORS.redSoft },
   inlineWarning: { backgroundColor: COLORS.warningSoft },
-  inlineSuccess: { backgroundColor: COLORS.greenSoft },
+  inlineSuccess: { backgroundColor: COLORS.incomeSoft },
   inlineMessageText: { flex: 1, fontSize: 10, lineHeight: 15 },
   inlineErrorText: { color: COLORS.redInk },
   inlineWarningText: { color: COLORS.amberInk },
-  inlineSuccessText: { color: COLORS.green },
+  inlineSuccessText: { color: COLORS.income },
   billGrid: { gap: 13 },
   billGridWide: { flexDirection: 'row', alignItems: 'flex-start' },
   billColumn: { flex: 1, minWidth: 0 },
   scanCard: { paddingBottom: 18 },
   manualCard: { paddingBottom: 18 },
   cardAccentIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  sampleReceiptButton: { minHeight: 42, backgroundColor: COLORS.greenSoft, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, marginTop: 9 },
-  sampleReceiptText: { color: COLORS.green, fontSize: 11, fontWeight: '800' },
+  sampleReceiptButton: { minHeight: 42, backgroundColor: COLORS.subtleSurface, borderWidth: 1, borderColor: COLORS.line, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 7, marginTop: 9 },
+  sampleReceiptText: { color: COLORS.secondaryInk, fontSize: 11, fontWeight: '800' },
   smallPrint: { color: COLORS.muted, fontSize: 9, lineHeight: 14, textAlign: 'center', marginTop: 9 },
   formRow: { flexDirection: 'row', gap: 9 },
   formHalf: { flex: 1 },

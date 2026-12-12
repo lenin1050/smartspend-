@@ -17,6 +17,7 @@ export interface ThemePalette {
   lime: string;
   onLime: string;
   heroBackground: string;
+  heroAmount: string;
   heroMuted: string;
   heroDivider: string;
   heroIconBackground: string;
@@ -51,10 +52,11 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
     onGreen: '#FFFFFF',
     lime: '#EF4444',
     onLime: '#FFFFFF',
-    heroBackground: '#B91C1C',
-    heroMuted: '#FEE2E2',
-    heroDivider: '#DC2626',
-    heroIconBackground: '#991B1B',
+    heroBackground: '#FFFFFF',
+    heroAmount: '#DC2626',
+    heroMuted: '#52525B',
+    heroDivider: '#E4E4E7',
+    heroIconBackground: '#FEF2F2',
     amber: '#FFF2D8',
     amberInk: '#875A13',
     redSoft: '#FEF2F2',
@@ -85,6 +87,7 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
     lime: '#EF4444',
     onLime: '#FFFFFF',
     heroBackground: '#121214',
+    heroAmount: '#FAFAFA',
     heroMuted: '#D4D4D8',
     heroDivider: '#7F1D1D',
     heroIconBackground: '#2B1518',
