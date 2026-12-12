@@ -38,7 +38,7 @@ export type FinanceToolScreen = 'more' | 'accounts' | 'transactions' | 'stats' |
 export type FinanceToolTarget = Exclude<FinanceToolScreen, 'more'>;
 
 const GROUPS: AccountGroup[] = ['Cash', 'Bank Accounts', 'Cards', 'UPI / Wallets'];
-const CHART_COLORS = ['#183F33', '#88B850', '#E4A747', '#5D7EBC', '#BA6C8A', '#619B9E', '#9477B5', '#C97943'];
+const CHART_COLORS = ['#DC2626', '#EF4444', '#E4A747', '#5D7EBC', '#BA6C8A', '#619B9E', '#9477B5', '#C97943'];
 const CATEGORY_ICONS = ['tag-outline', 'heart-outline', 'briefcase-outline', 'home-outline', 'school-outline', 'medical-bag', 'airplane', 'shopping-outline'];
 const TODAY_DATE = new Date();
 const TODAY = `${TODAY_DATE.getFullYear()}-${String(TODAY_DATE.getMonth() + 1).padStart(2, '0')}-${String(TODAY_DATE.getDate()).padStart(2, '0')}`;
@@ -82,18 +82,6 @@ export function FinanceTools({
   onNavigate: (target: FinanceToolTarget) => void;
 }): React.JSX.Element {
   const { mode, colors, setMode } = useTheme();
-  const GREEN = colors.green;
-  const MUTED = colors.muted;
-  const INK = colors.ink;
-  const SURFACE = colors.surface;
-  const SUBTLE_SURFACE = colors.subtleSurface;
-  const BORDER = colors.line;
-  const DIVIDER = colors.divider;
-  const GREEN_SOFT = colors.greenSoft;
-  const DANGER = colors.expense;
-  const DANGER_SOFT = colors.expenseSoft;
-  const WARNING = colors.warning;
-  const WARNING_SOFT = colors.warningSoft;
   const styles = useFinanceStyles(colors);
   const { data, updateData, lockApp } = useAppData();
   const [notice, setNotice] = useState('');
@@ -595,9 +583,9 @@ export function FinanceTools({
       <View style={styles.card}>
         {destinations.map((destination) => (
           <Pressable key={destination.key} onPress={() => onNavigate(destination.key)} style={styles.destinationRow}>
-            <View style={styles.iconBox}><MaterialCommunityIcons name={destination.icon} size={21} color={GREEN} /></View>
+            <View style={styles.iconBox}><MaterialCommunityIcons name={destination.icon} size={21} color={colors.green} /></View>
             <View style={styles.grow}><Text style={styles.title}>{destination.label}</Text><Text style={styles.muted}>{destination.caption}</Text></View>
-            <MaterialCommunityIcons name="chevron-right" size={22} color={MUTED} />
+            <MaterialCommunityIcons name="chevron-right" size={22} color={colors.muted} />
           </Pressable>
         ))}
       </View>
