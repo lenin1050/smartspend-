@@ -61,6 +61,7 @@ function mockIntegrationChecks() {
   const app = fs.readFileSync(path.join(root, 'App.tsx'), 'utf8');
   const financeTools = fs.readFileSync(path.join(root, 'src/components/FinanceTools.tsx'), 'utf8');
   const financeData = fs.readFileSync(path.join(root, 'src/services/financeData.ts'), 'utf8');
+  const palette = fs.readFileSync(path.join(root, 'src/theme/palette.ts'), 'utf8');
   const appConfig = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
   return [
     ['MOB-MOCK-001', 'App launch', 'Expo Router launches the Trackyo app shell.', () => app.includes('accessibilityLabel="Trackyo"') && fs.existsSync(path.join(root, 'src/app/_layout.tsx'))],
@@ -75,7 +76,26 @@ function mockIntegrationChecks() {
     ['MOB-MOCK-010', 'Offline backup', 'Backup and restore use local files and encrypted AppData persistence.', () => /Export JSON/.test(financeTools) && /Import JSON backup/.test(financeTools) && /saveAppData\(data\)/.test(context)],
     ['MOB-MOCK-011', 'Privacy lock', 'App lock stores a salted digest and validates it locally.', () => /SHA256/.test(app) && /passcodeSalt/.test(app) && /lockApp/.test(financeTools)],
     ['MOB-MOCK-012', 'Calendar & budgets', 'Ledger/calendar views and budget caps are available without external services.', () => ['Calendar', 'Monthly', 'budgetCategory', 'Overspent'].every((value) => financeTools.includes(value)) && /getAccountBalance/.test(financeData)],
-    ['MOB-MOCK-013', 'Persisted theme', 'Light and dark theme choices are saved in normalized local settings.', () => /themeMode:\s*ThemeMode/.test(fs.readFileSync(path.join(root, 'src/types.ts'), 'utf8')) && /themeMode,\s*$/.test(financeData.slice(financeData.indexOf('const settings ='), financeData.indexOf('return {', financeData.indexOf('const settings =')))) && financeTools.includes('setMode(themeMode)')],
+    ['MOB-MOCK-013', 'Persisted theme', 'Light and dark theme choices are normalized, saved locally, and use the Trackyo white/red and black/red palettes.', () => {
+      const settingsStart = financeData.indexOf('const settings =');
+      const settingsEnd = financeData.indexOf('return {', settingsStart);
+      const normalizedSettings = financeData.slice(settingsStart, settingsEnd);
+      const lightPalette = palette.slice(palette.indexOf('light: {'), palette.indexOf('dark: {'));
+      const darkPalette = palette.slice(palette.indexOf('dark: {'));
+      return /themeMode:\s*ThemeMode/.test(fs.readFileSync(path.join(root, 'src/types.ts'), 'utf8'))
+        && /rawSettings\.themeMode === 'dark' \? 'dark' : 'light'/.test(financeData)
+        && /themeMode,/.test(normalizedSettings)
+        && financeTools.includes('setMode(themeMode)')
+        && /background:\s*'#FAFAFA'/.test(lightPalette)
+        && /surface:\s*'#FFFFFF'/.test(lightPalette)
+        && /greenStrong:\s*'#DC2626'/.test(lightPalette)
+        && /expense:\s*'#DC2626'/.test(lightPalette)
+        && /background:\s*'#000000'/.test(darkPalette)
+        && /surface:\s*'#121214'/.test(darkPalette)
+        && /subtleSurface:\s*'#18181B'/.test(darkPalette)
+        && /greenStrong:\s*'#EF4444'/.test(darkPalette)
+        && /expense:\s*'#F87171'/.test(darkPalette);
+    }],
   ].map(([id, module, expected, check]) => ({
     id,
     module,

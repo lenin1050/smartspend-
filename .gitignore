@@ -42,4 +42,9 @@ yarn-error.*
 /ios
 /android
 
+# Local Android release-signing credentials
+/android/app/*.keystore
+/android/app/*.jks
+/android/keystore.properties
+
 .vercel

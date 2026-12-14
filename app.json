@@ -15,7 +15,7 @@
         "android.permission.READ_SMS"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#09090B",
         "foregroundImage": "./assets/trackyo-icon.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -24,14 +24,35 @@
       "package": "com.lenin143.SmartSpendAI"
     },
     "web": {
+      "output": "single",
       "name": "Trackyo",
       "shortName": "Trackyo",
+      "description": "Track your spending privately on your device.",
+      "lang": "en",
+      "display": "standalone",
+      "startUrl": "/",
+      "scope": "/",
+      "themeColor": "#FFFFFF",
+      "backgroundColor": "#FFFFFF",
       "favicon": "./assets/trackyo-icon.png"
     },
     "plugins": [
       "./plugins/withAndroidSmsFix.js",
       "expo-router",
       "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/trackyo-logo.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#09090B",
+          "dark": {
+            "image": "./assets/trackyo-logo.png",
+            "backgroundColor": "#000000"
+          }
+        }
+      ],
       [
         "expo-image-picker",
         {

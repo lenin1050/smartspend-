@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -30,6 +31,8 @@ import {
   parseReceiptText,
 } from './src/services/geminiService';
 import { accountForSms, categoryFromMerchantRules, createEmptyAppData, findDuplicateTransaction } from './src/services/financeData';
+import { findRecentDuplicateEntry } from './src/services/duplicateEntry';
+import { parseTransactionTags, splitTransactionAmounts } from './src/services/transactionEntries';
 import { useTheme } from './src/theme/ThemeProvider';
 import type { ThemePalette } from './src/theme/palette';
 import {
@@ -150,7 +153,14 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [quickAddAccountId, setQuickAddAccountId] = useState('');
   const [quickAddAccountExplicit, setQuickAddAccountExplicit] = useState(false);
   const [quickAddNote, setQuickAddNote] = useState('');
+  const [quickAddTagDraft, setQuickAddTagDraft] = useState('');
+  const [quickAddTags, setQuickAddTags] = useState<string[]>([]);
+  const [showQuickAddTags, setShowQuickAddTags] = useState(false);
   const [quickAddFeedback, setQuickAddFeedback] = useState<{ message: string; tone: 'error' | 'success' | 'warning' } | null>(null);
+  const [pendingDuplicate, setPendingDuplicate] = useState<{
+    transactions: Transaction[];
+    origin: 'quick-add' | 'bill-entry';
+  } | null>(null);
   const { width } = useWindowDimensions();
   const wide = width >= 760;
   const chatScrollRef = useRef<ScrollViewInstance | null>(null);
@@ -298,13 +308,17 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     setDashboardFilter('All');
   }
 
-  function addTransaction(transaction: Transaction): boolean {
-    const duplicate = findDuplicateTransaction(data.transactions, transaction);
+  function addTransaction(transaction: Transaction, allowExistingDuplicate = false): boolean {
+    const duplicate = allowExistingDuplicate ? undefined : findDuplicateTransaction(data.transactions, transaction);
     if (duplicate) {
       setBillStatus('A matching transaction already exists for this account, date, and amount.');
       return false;
     }
-    updateData((current) => ({ ...current, transactions: [transaction, ...current.transactions] }));
+    updateData((current) => ({
+      ...current,
+      transactions: [transaction, ...current.transactions],
+      customTags: [...new Set([...current.customTags, ...transaction.tags])],
+    }));
     return true;
   }
 
@@ -388,6 +402,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [manualAccountId, setManualAccountId] = useState('');
   const [manualType, setManualType] = useState<TransactionType>('Debit');
   const [manualTags, setManualTags] = useState<string[]>([]);
+  const [manualTagDraft, setManualTagDraft] = useState('');
+  const [manualSplitEnabled, setManualSplitEnabled] = useState(false);
+  const [manualSplits, setManualSplits] = useState<Array<{ id: string; category: string; amount: string }>>([]);
   const [manualNotes, setManualNotes] = useState('');
   const [manualWasteful, setManualWasteful] = useState(false);
   const [manualError, setManualError] = useState('');
@@ -435,27 +452,66 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       setManualError('Use a date in YYYY-MM-DD format.');
       return;
     }
-    const saved = addTransaction(makeTransaction({
+    const tags = parseTransactionTags(manualTags, manualTagDraft);
+    const splitAmounts = manualSplitEnabled && manualType === 'Debit'
+      ? splitTransactionAmounts(amount, manualSplits)
+      : null;
+    if (manualSplitEnabled && manualType === 'Debit' && !splitAmounts) {
+      setManualError('Split portions must each be above ₹0 and add up to the total amount.');
+      return;
+    }
+    const common = {
       merchant: manualTitle.trim(),
-      amount,
       date: manualDate,
-      category: categoryFromMerchantRules(manualTitle, data.merchantRules) ?? manualCategory,
-      source: 'Manual',
+      source: 'Manual' as const,
       type: manualType,
       accountId: selectedManualAccountId,
-      tags: manualTags,
+      tags,
       isWasteful: manualType === 'Debit' && manualWasteful,
       wastefulReason: manualType === 'Debit' && manualWasteful ? 'Marked as avoidable during manual entry.' : '',
       notes: manualNotes.trim(),
-    }));
-    if (!saved) return;
+    };
+    const transactions = splitAmounts
+      ? manualSplits.map((portion, index) => makeTransaction({
+        ...common,
+        amount: splitAmounts[index],
+        category: portion.category,
+      }))
+      : [makeTransaction({
+        ...common,
+        amount,
+        category: categoryFromMerchantRules(manualTitle, data.merchantRules) ?? manualCategory,
+      })];
+
+    if (transactions.some((transaction) => findRecentDuplicateEntry(data.transactions, transaction))) {
+      setPendingDuplicate({ transactions, origin: 'bill-entry' });
+      return;
+    }
+    if (transactions.length === 1) {
+      if (!addTransaction(transactions[0])) return;
+    } else {
+      for (const transaction of transactions) {
+        if (findDuplicateTransaction(data.transactions, transaction)) {
+          setManualError('A matching split portion already exists for this account, date, and amount.');
+          return;
+        }
+      }
+      updateData((current) => ({
+        ...current,
+        transactions: [...transactions, ...current.transactions],
+        customTags: [...new Set([...current.customTags, ...tags])],
+      }));
+    }
     setManualTitle('');
     setManualAmount('');
     setManualNotes('');
     setManualTags([]);
+    setManualTagDraft('');
+    setManualSplitEnabled(false);
+    setManualSplits([]);
     setManualWasteful(false);
     setManualError('');
-    setBillStatus(`${manualType === 'Debit' ? 'Expense' : 'Income'} added and saved on this device.`);
+    setBillStatus(`${manualType === 'Debit' ? 'Expense' : 'Income'}${transactions.length > 1 ? ` split into ${transactions.length} categories` : ''} and saved on this device.`);
   }
 
   function saveQuickAdd(): void {
@@ -469,6 +525,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     const category = quickAddCategoryExplicit
       ? selectedQuickAddCategory
       : categoryFromMerchantRules(note, data.merchantRules) ?? selectedQuickAddCategory;
+    const tags = parseTransactionTags(quickAddTags, quickAddTagDraft);
     const transaction = makeTransaction({
       merchant: note || selectedQuickAddCategory,
       amount,
@@ -477,11 +534,15 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       source: 'Manual',
       type: quickAddType,
       accountId: selectedQuickAddAccountId,
-      tags: [],
+      tags,
       isWasteful: false,
       wastefulReason: '',
       notes: note,
     });
+    if (findRecentDuplicateEntry(data.transactions, transaction)) {
+      setPendingDuplicate({ transactions: [transaction], origin: 'quick-add' });
+      return;
+    }
     if (!addTransaction(transaction)) {
       setQuickAddFeedback({ message: 'A matching entry already exists for this account, date, and amount.', tone: 'warning' });
       return;
@@ -489,6 +550,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
 
     setQuickAddAmount('');
     setQuickAddNote('');
+    setQuickAddTagDraft('');
+    setQuickAddTags([]);
+    setShowQuickAddTags(false);
     setQuickAddCategory(category);
     setQuickAddCategoryExplicit(false);
     setQuickAddAccountId(selectedQuickAddAccountId);
@@ -497,6 +561,45 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       message: `${quickAddType === 'Debit' ? 'Expense' : 'Income'} saved on this device.`,
       tone: 'success',
     });
+  }
+
+  function savePendingDuplicate(): void {
+    if (!pendingDuplicate) return;
+    const { transactions, origin } = pendingDuplicate;
+    if (transactions.length === 1) {
+      if (!addTransaction(transactions[0], true)) return;
+    } else {
+      updateData((current) => ({
+        ...current,
+        transactions: [...transactions, ...current.transactions],
+        customTags: [...new Set([...current.customTags, ...transactions.flatMap((transaction) => transaction.tags)])],
+      }));
+    }
+
+    if (origin === 'quick-add') {
+      setQuickAddAmount('');
+      setQuickAddNote('');
+      setQuickAddTagDraft('');
+      setQuickAddTags([]);
+      setShowQuickAddTags(false);
+      setQuickAddCategory(transactions[0].category);
+      setQuickAddCategoryExplicit(false);
+      setQuickAddAccountId(transactions[0].accountId);
+      setQuickAddAccountExplicit(false);
+      setQuickAddFeedback({ message: 'Entry saved anyway on this device.', tone: 'success' });
+    } else {
+      setManualTitle('');
+      setManualAmount('');
+      setManualNotes('');
+      setManualTags([]);
+      setManualTagDraft('');
+      setManualSplitEnabled(false);
+      setManualSplits([]);
+      setManualWasteful(false);
+      setManualError('');
+      setBillStatus(`${transactions[0].type === 'Debit' ? 'Expense' : 'Income'}${transactions.length > 1 ? ` split into ${transactions.length} categories` : ''} saved anyway on this device.`);
+    }
+    setPendingDuplicate(null);
   }
 
   const [chatInput, setChatInput] = useState('');
@@ -724,6 +827,41 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               style={styles.quickAddNoteInput}
             />
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showQuickAddTags }}
+            onPress={() => setShowQuickAddTags(!showQuickAddTags)}
+            style={styles.quickAddTagToggle}
+          >
+            <MaterialCommunityIcons name="tag-outline" size={14} color={COLORS.redInk} />
+            <Text style={styles.quickAddTagToggleText}>{showQuickAddTags ? 'Hide tags' : 'Add tags (optional)'}</Text>
+          </Pressable>
+          {showQuickAddTags ? (
+            <>
+              {data.customTags.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickAddChips}>
+                  {data.customTags.map((tag) => {
+                    const selected = quickAddTags.includes(tag);
+                    return (
+                      <Pressable key={tag} onPress={() => setQuickAddTags(selected ? quickAddTags.filter((item) => item !== tag) : [...quickAddTags, tag])} style={[styles.filterChip, styles.quickAddChip, selected && styles.filterChipActive]}>
+                        <Text style={[styles.filterText, selected && styles.filterTextActive]}>#{tag}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+              <View style={styles.quickAddNoteWrap}>
+                <TextInput
+                  accessibilityLabel="Quick add tags (optional)"
+                  value={quickAddTagDraft}
+                  onChangeText={setQuickAddTagDraft}
+                  placeholder="Comma-separated, e.g. #trip, shared"
+                  placeholderTextColor={COLORS.placeholder}
+                  style={styles.quickAddNoteInput}
+                />
+              </View>
+            </>
+          ) : null}
           {quickAddHistoryMatch ? (
             <View style={styles.quickAddSuggestion}>
               <Text style={styles.quickAddSuggestionText}>
@@ -1085,6 +1223,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }
 
   function renderBills(): React.JSX.Element {
+    const manualCategories = manualType === 'Debit'
+      ? [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)]
+      : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)];
     return (
       <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.widePageContent]} keyboardShouldPersistTaps="handled">
         {renderPageTitle('Bills & manual entry', 'Parse receipt OCR text locally or add an expense in a few taps.')}
@@ -1134,21 +1275,101 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 <Pressable key={type} onPress={() => {
                   setManualType(type);
                   setManualCategory(type === 'Debit' ? 'Food & Dining' : 'Salary');
+                  if (type === 'Credit') {
+                    setManualSplitEnabled(false);
+                    setManualSplits([]);
+                  }
                 }} style={[styles.filterChip, manualType === type && styles.filterChipActive]}>
                   <Text style={[styles.filterText, manualType === type && styles.filterTextActive]}>{type === 'Debit' ? 'Expense' : 'Income'}</Text>
                 </Pressable>
               ))}
             </ScrollView>
-            <Text style={styles.fieldLabel}>CATEGORY</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
-              {(manualType === 'Debit'
-                ? [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)]
-                : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)]).map((category) => (
-                <Pressable key={category} onPress={() => setManualCategory(category)} style={[styles.filterChip, manualCategory === category && styles.filterChipActive]}>
-                  <Text style={[styles.filterText, manualCategory === category && styles.filterTextActive]}>{category}</Text>
+            {manualType === 'Debit' ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: manualSplitEnabled }}
+                  onPress={() => {
+                    if (manualSplitEnabled) {
+                      setManualSplitEnabled(false);
+                      setManualSplits([]);
+                    } else {
+                      const secondCategory = manualCategories.find((category) => category !== manualCategory) ?? manualCategory;
+                      setManualSplits([
+                        { id: `${Date.now()}-1`, category: manualCategory, amount: '' },
+                        { id: `${Date.now()}-2`, category: secondCategory, amount: '' },
+                      ]);
+                      setManualSplitEnabled(true);
+                    }
+                    setManualError('');
+                  }}
+                  style={styles.toggleRow}
+                >
+                  <View style={[styles.checkbox, manualSplitEnabled && styles.checkboxChecked]}>
+                    {manualSplitEnabled ? <MaterialCommunityIcons name="check" size={14} color={COLORS.surface} /> : null}
+                  </View>
+                  <View style={styles.toggleCopy}>
+                    <Text style={styles.toggleTitle}>Split expense across categories</Text>
+                    <Text style={styles.toggleDetail}>Portion amounts must match the total.</Text>
+                  </View>
                 </Pressable>
-              ))}
-            </ScrollView>
+                {manualSplitEnabled ? (
+                  <View style={styles.manualSplitList}>
+                    {manualSplits.map((portion, index) => (
+                      <View key={portion.id} style={styles.manualSplitRow}>
+                        <View style={styles.manualSplitHeading}>
+                          <Text style={styles.fieldLabel}>PORTION {index + 1}</Text>
+                          {manualSplits.length > 2 ? (
+                            <Pressable accessibilityRole="button" onPress={() => setManualSplits(manualSplits.filter((item) => item.id !== portion.id))}>
+                              <Text style={styles.manualSplitRemove}>Remove</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                        <TextInput
+                          value={portion.amount}
+                          onChangeText={(value) => setManualSplits(manualSplits.map((item) => item.id === portion.id ? { ...item, amount: value } : item))}
+                          placeholder="Portion amount (₹)"
+                          keyboardType="decimal-pad"
+                          placeholderTextColor={COLORS.placeholder}
+                          style={styles.input}
+                        />
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
+                          {manualCategories.map((category) => (
+                            <Pressable key={category} onPress={() => setManualSplits(manualSplits.map((item) => item.id === portion.id ? { ...item, category } : item))} style={[styles.filterChip, portion.category === category && styles.filterChipActive]}>
+                              <Text style={[styles.filterText, portion.category === category && styles.filterTextActive]}>{category}</Text>
+                            </Pressable>
+                          ))}
+                        </ScrollView>
+                      </View>
+                    ))}
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setManualSplits([...manualSplits, {
+                        id: `${Date.now()}-${manualSplits.length + 1}`,
+                        category: manualCategories.find((category) => !manualSplits.some((item) => item.category === category)) ?? manualCategories[0],
+                        amount: '',
+                      }])}
+                      style={styles.sampleReceiptButton}
+                    >
+                      <MaterialCommunityIcons name="plus" size={17} color={COLORS.green} />
+                      <Text style={styles.sampleReceiptText}>Add another portion</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </>
+            ) : null}
+            {!manualSplitEnabled ? (
+              <>
+                <Text style={styles.fieldLabel}>CATEGORY</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
+                  {manualCategories.map((category) => (
+                    <Pressable key={category} onPress={() => setManualCategory(category)} style={[styles.filterChip, manualCategory === category && styles.filterChipActive]}>
+                      <Text style={[styles.filterText, manualCategory === category && styles.filterTextActive]}>{category}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </>
+            ) : null}
             <Text style={styles.fieldLabel}>ACCOUNT</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
               {data.accounts.map((account) => (
@@ -1157,9 +1378,15 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 </Pressable>
               ))}
             </ScrollView>
+            <Text style={styles.fieldLabel}>TAGS (OPTIONAL)</Text>
+            <TextInput
+              value={manualTagDraft}
+              onChangeText={setManualTagDraft}
+              placeholder="Comma-separated, e.g. #trip, shared"
+              placeholderTextColor={COLORS.placeholder}
+              style={styles.input}
+            />
             {data.customTags.length ? (
-              <>
-                <Text style={styles.fieldLabel}>TAGS</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
                   {data.customTags.map((tag) => {
                     const selected = manualTags.includes(tag);
@@ -1170,7 +1397,6 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                     );
                   })}
                 </ScrollView>
-              </>
             ) : null}
             <Text style={styles.fieldLabel}>NOTES (OPTIONAL)</Text>
             <TextInput value={manualNotes} onChangeText={setManualNotes} placeholder="Add a little context…" placeholderTextColor={COLORS.placeholder} style={styles.input} />
@@ -1334,6 +1560,45 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
           })}
         </View>
       </View>
+      <Modal
+        transparent
+        visible={Boolean(pendingDuplicate)}
+        animationType="fade"
+        onRequestClose={() => setPendingDuplicate(null)}
+      >
+        <View style={styles.duplicateOverlay}>
+          <View accessibilityViewIsModal style={styles.duplicateDialog}>
+            <View style={styles.duplicateDialogIcon}>
+              <MaterialCommunityIcons name="content-copy" size={20} color={COLORS.warning} />
+            </View>
+            <Text style={styles.duplicateDialogTitle}>Possible duplicate entry</Text>
+            <Text style={styles.duplicateDialogBody}>
+              {pendingDuplicate
+                ? pendingDuplicate.transactions.length > 1
+                  ? `${pendingDuplicate.transactions.length} split portions for ${pendingDuplicate.transactions[0].merchant} include an entry added within the last 10 minutes.`
+                  : `${formatInr(pendingDuplicate.transactions[0].amount)} for ${pendingDuplicate.transactions[0].merchant} · ${pendingDuplicate.transactions[0].category} was added within the last 10 minutes.`
+                : ''}
+            </Text>
+            <Text style={styles.duplicateDialogHint}>You can cancel, or save this entry anyway.</Text>
+            <View style={styles.duplicateDialogActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setPendingDuplicate(null)}
+                style={styles.duplicateCancelButton}
+              >
+                <Text style={styles.duplicateCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={savePendingDuplicate}
+                style={styles.duplicateSaveButton}
+              >
+                <Text style={styles.duplicateSaveText}>Save Anyway</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1444,6 +1709,7 @@ function TransactionRow({ transaction, onToggle }: { transaction: Transaction; o
           {transaction.isWasteful && transaction.wastefulReason ? <Text style={styles.wasteReason}>{transaction.wastefulReason}</Text> : null}
         </View>
         {transaction.notes ? <Text style={styles.transactionNote}>{transaction.notes}</Text> : null}
+        {transaction.tags.length ? <Text style={styles.transactionNote}>{transaction.tags.map((tag) => `#${tag}`).join(' ')}</Text> : null}
       </View>
     </View>
   );
@@ -1466,6 +1732,17 @@ function createAppStyles(COLORS: ThemePalette) {
   localBadgeText: { color: COLORS.income, fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
   storageWarning: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: COLORS.redSoft },
   storageWarningText: { flex: 1, color: COLORS.redInk, fontSize: 12, lineHeight: 17 },
+  duplicateOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 22, backgroundColor: 'rgba(0,0,0,0.48)' },
+  duplicateDialog: { width: '100%', maxWidth: 420, padding: 22, gap: 12, borderRadius: 20, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.surface },
+  duplicateDialogIcon: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.warningSoft },
+  duplicateDialogTitle: { color: COLORS.ink, fontSize: 18, fontWeight: '800' },
+  duplicateDialogBody: { color: COLORS.secondaryInk, fontSize: 13, lineHeight: 20 },
+  duplicateDialogHint: { color: COLORS.muted, fontSize: 11 },
+  duplicateDialogActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 9, marginTop: 4 },
+  duplicateCancelButton: { minHeight: 44, minWidth: 88, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.subtleSurface },
+  duplicateCancelText: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
+  duplicateSaveButton: { minHeight: 44, minWidth: 112, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 14, borderRadius: 11, backgroundColor: COLORS.greenStrong },
+  duplicateSaveText: { color: COLORS.onGreen, fontSize: 12, fontWeight: '800' },
   reminderBanner: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 15, backgroundColor: COLORS.warningSoft },
   reminderBannerText: { flex: 1, color: COLORS.amberInk, fontSize: 11, fontWeight: '700' },
   screenWrap: { flex: 1 },
@@ -1559,6 +1836,9 @@ function createAppStyles(COLORS: ThemePalette) {
   quickAddSuggestionActionText: { color: COLORS.green, fontSize: 9, fontWeight: '800' },
   quickAddNoteWrap: { minHeight: 38, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, justifyContent: 'center', backgroundColor: COLORS.subtleSurface },
   quickAddNoteInput: { minHeight: 36, color: COLORS.ink, fontSize: 10, paddingVertical: 7 },
+  quickAddTagToggle: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, minHeight: 34, paddingHorizontal: 8 },
+  quickAddTagToggleText: { color: COLORS.redInk, fontSize: 10, fontWeight: '700' },
+  quickAddChips: { flexDirection: 'row', gap: 6, paddingRight: 4 },
   recurringPromptRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, borderTopWidth: 1, borderTopColor: COLORS.divider },
   recurringPromptCopy: { flex: 1, minWidth: 0, gap: 3 },
   recurringPromptTitle: { color: COLORS.ink, fontSize: 12, fontWeight: '700' },
@@ -1666,6 +1946,10 @@ function createAppStyles(COLORS: ThemePalette) {
   formRow: { flexDirection: 'row', gap: 9 },
   formHalf: { flex: 1 },
   manualCategories: { gap: 7, paddingBottom: 10 },
+  manualSplitList: { gap: 9, padding: 11, backgroundColor: COLORS.subtleSurface, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12 },
+  manualSplitRow: { gap: 8, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  manualSplitHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  manualSplitRemove: { color: COLORS.redInk, fontSize: 10, fontWeight: '700', padding: 6 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, backgroundColor: COLORS.subtleSurface, borderRadius: 11, marginTop: 13 },
   checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, borderColor: COLORS.line, alignItems: 'center', justifyContent: 'center' },
   checkboxChecked: { backgroundColor: COLORS.greenStrong, borderColor: COLORS.greenStrong },

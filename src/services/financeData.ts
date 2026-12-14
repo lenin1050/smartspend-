@@ -11,6 +11,7 @@ import {
   ReceiptBill,
   RecurrenceCadence,
   RecurringBill,
+  SavingsGoal,
   Transaction,
   TransactionSource,
   TransactionType,
@@ -41,6 +42,7 @@ export function createEmptyAppData(): AppData {
     }],
     transfers: [],
     budgets: [],
+    savingsGoals: [],
     customCategories: [],
     customTags: [],
     merchantRules: [],
@@ -172,6 +174,20 @@ function normalizeBudget(value: unknown): BudgetCap | null {
   };
 }
 
+function normalizeSavingsGoal(value: unknown): SavingsGoal | null {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.title !== 'string') return null;
+  if (typeof value.targetAmount !== 'number' || !Number.isFinite(value.targetAmount) || value.targetAmount <= 0) return null;
+  const savedAmount = value.savedAmount === undefined ? 0 : value.savedAmount;
+  if (typeof savedAmount !== 'number' || !Number.isFinite(savedAmount) || savedAmount < 0) return null;
+  return {
+    id: value.id,
+    title: value.title.trim(),
+    targetAmount: value.targetAmount,
+    savedAmount,
+    createdAt: nonEmpty(value.createdAt, new Date().toISOString()),
+  };
+}
+
 function normalizeCustomCategory(value: unknown): CustomCategory | null {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.name !== 'string') return null;
   if (value.type !== 'Income' && value.type !== 'Expense') return null;
@@ -271,6 +287,9 @@ export function normalizeAppData(value: unknown): AppData {
       : [],
     budgets: Array.isArray(source.budgets)
       ? source.budgets.map(normalizeBudget).filter((budget): budget is BudgetCap => budget !== null)
+      : [],
+    savingsGoals: Array.isArray(source.savingsGoals)
+      ? source.savingsGoals.map(normalizeSavingsGoal).filter((goal): goal is SavingsGoal => goal !== null && Boolean(goal.title))
       : [],
     customCategories,
     customTags: Array.isArray(source.customTags)

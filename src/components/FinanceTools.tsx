@@ -18,6 +18,9 @@ import {
   normalizeAppData,
 } from '../services/financeData';
 import { formatInr } from '../services/geminiService';
+import { findRecentDuplicateEntry } from '../services/duplicateEntry';
+import { parseTransactionTags, splitTransactionAmounts } from '../services/transactionEntries';
+import { getSmartFinancialInsights } from '../services/smartInsights';
 import { useTheme } from '../theme/ThemeProvider';
 import type { ThemePalette } from '../theme/palette';
 import {
@@ -98,6 +101,10 @@ export function FinanceTools({
   const [transferAmount, setTransferAmount] = useState('');
   const [transferDate, setTransferDate] = useState(TODAY);
   const [transferNotes, setTransferNotes] = useState('');
+  const [goalTitle, setGoalTitle] = useState('');
+  const [goalTargetAmount, setGoalTargetAmount] = useState('');
+  const [goalInitialSavedAmount, setGoalInitialSavedAmount] = useState('');
+  const [goalContributions, setGoalContributions] = useState<Record<string, string>>({});
   const [viewMode, setViewMode] = useState<'Daily' | 'Calendar' | 'Monthly'>('Daily');
   const [selectedDate, setSelectedDate] = useState(TODAY);
   const [selectedMonth, setSelectedMonth] = useState(MONTH);
@@ -106,13 +113,19 @@ export function FinanceTools({
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [accountFilter, setAccountFilter] = useState('All');
+  const [transactionTypeFilter, setTransactionTypeFilter] = useState<'All' | TransactionType>('All');
+  const [transactionDateRange, setTransactionDateRange] = useState<'Today' | 'This Week' | 'This Month' | 'All'>('All');
   const [showQuickEntry, setShowQuickEntry] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickAmount, setQuickAmount] = useState('');
   const [quickType, setQuickType] = useState<TransactionType>('Debit');
   const [quickTags, setQuickTags] = useState<string[]>([]);
+  const [quickTagDraft, setQuickTagDraft] = useState('');
+  const [quickSplitEnabled, setQuickSplitEnabled] = useState(false);
+  const [quickSplits, setQuickSplits] = useState<{ id: string; category: string; amount: string }[]>([]);
   const [quickCategory, setQuickCategory] = useState<string>(CATEGORIES[0]);
   const [quickAccountSelection, setQuickAccountSelection] = useState('');
+  const [pendingDuplicate, setPendingDuplicate] = useState<Transaction[] | null>(null);
   const [budgetCategory, setBudgetCategory] = useState('All categories');
   const [budgetAmount, setBudgetAmount] = useState('');
   const [categoryName, setCategoryName] = useState('');
@@ -253,6 +266,50 @@ export function FinanceTools({
     setNotice('Transfer recorded between accounts.');
   }
 
+  function createSavingsGoal(): void {
+    const title = goalTitle.trim();
+    const targetAmount = money(goalTargetAmount);
+    const savedAmount = goalInitialSavedAmount.trim() ? money(goalInitialSavedAmount) : 0;
+    if (!title || !Number.isFinite(targetAmount) || targetAmount <= 0 || !Number.isFinite(savedAmount) || savedAmount < 0) {
+      setNotice('Enter a goal name, a target above ₹0, and a valid saved amount.');
+      return;
+    }
+    if (data.savingsGoals.some((goal) => goal.title.toLowerCase() === title.toLowerCase())) {
+      setNotice('A savings goal with this name already exists.');
+      return;
+    }
+    patchData({
+      savingsGoals: [{
+        id: makeId('goal'),
+        title,
+        targetAmount,
+        savedAmount,
+        createdAt: new Date().toISOString(),
+      }, ...data.savingsGoals],
+    });
+    setGoalTitle('');
+    setGoalTargetAmount('');
+    setGoalInitialSavedAmount('');
+    setNotice('Savings goal created and saved on this device.');
+  }
+
+  function contributeToSavingsGoal(goalId: string, amount: number): void {
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setNotice('Enter a contribution above ₹0.');
+      return;
+    }
+    const goal = data.savingsGoals.find((item) => item.id === goalId);
+    if (!goal) return;
+    updateData((current) => ({
+      ...current,
+      savingsGoals: current.savingsGoals.map((item) => item.id === goalId
+        ? { ...item, savedAmount: Math.round((item.savedAmount + amount) * 100) / 100 }
+        : item),
+    }));
+    setGoalContributions((current) => ({ ...current, [goalId]: '' }));
+    setNotice(`${formatInr(amount)} added to ${goal.title}. Account balances and spending totals are unchanged.`);
+  }
+
   function createQuickTransaction(): void {
     const amount = money(quickAmount);
     const title = quickTitle.trim();
@@ -260,31 +317,86 @@ export function FinanceTools({
       setNotice('Enter a title, an amount above ₹0, and a valid date.');
       return;
     }
+    const splitAmounts = quickSplitEnabled && quickType === 'Debit'
+      ? splitTransactionAmounts(amount, quickSplits)
+      : null;
+    if (quickSplitEnabled && quickType === 'Debit' && !splitAmounts) {
+      setNotice('Split portions must each be above ₹0 and add up to the total amount.');
+      return;
+    }
     const matchedCategory = categoryFromMerchantRules(title, data.merchantRules) ?? quickCategory;
-    const transaction: Transaction = {
-      id: makeId('transaction'),
+    const tags = parseTransactionTags(quickTags, quickTagDraft);
+    const common = {
       merchant: title,
-      amount,
       date: selectedDate,
       type: quickType,
-      category: matchedCategory,
-      source: 'Manual',
+      source: 'Manual' as const,
       accountId: quickAccount || getDefaultAccountId(data),
-      tags: quickTags,
+      tags,
       isWasteful: false,
       wastefulReason: '',
       notes: '',
     };
-    if (findDuplicateTransaction(data.transactions, transaction)) {
-      setNotice('A matching transaction already exists for this account, date, and amount.');
+    const transactions: Transaction[] = splitAmounts
+      ? quickSplits.map((portion, index) => ({
+        id: makeId('transaction'),
+        ...common,
+        amount: splitAmounts[index],
+        category: portion.category,
+      }))
+      : [{
+        id: makeId('transaction'),
+        ...common,
+        amount,
+        category: matchedCategory,
+      }];
+    if (transactions.some((transaction) => findRecentDuplicateEntry(data.transactions, transaction))) {
+      setPendingDuplicate(transactions);
       return;
     }
-    patchData({ transactions: [transaction, ...data.transactions] });
+    for (const transaction of transactions) {
+      if (findDuplicateTransaction(data.transactions, transaction)) {
+        setNotice('A matching transaction already exists for this account, date, and amount.');
+        return;
+      }
+    }
+    patchData({
+      transactions: [...transactions, ...data.transactions],
+      customTags: [...new Set([...data.customTags, ...tags])],
+    });
     setQuickTitle('');
     setQuickAmount('');
     setQuickTags([]);
+    setQuickTagDraft('');
+    setQuickSplitEnabled(false);
+    setQuickSplits([]);
     setShowQuickEntry(false);
-    setNotice('Transaction added.');
+    setNotice(`${transactions.length > 1 ? `Expense split into ${transactions.length} categories` : 'Transaction'} added.`);
+  }
+
+  function confirmDuplicateTransaction(): void {
+    if (!pendingDuplicate) return;
+    patchData({
+      transactions: [...pendingDuplicate, ...data.transactions],
+      customTags: [...new Set([...data.customTags, ...pendingDuplicate.flatMap((transaction) => transaction.tags)])],
+    });
+    setPendingDuplicate(null);
+    setQuickTitle('');
+    setQuickAmount('');
+    setQuickTags([]);
+    setQuickTagDraft('');
+    setQuickSplitEnabled(false);
+    setQuickSplits([]);
+    setShowQuickEntry(false);
+    setNotice(`${pendingDuplicate.length > 1 ? `Split expense (${pendingDuplicate.length} portions) added` : 'Transaction added'} anyway.`);
+  }
+
+  function resetTransactionFilters(): void {
+    setSearch('');
+    setCategoryFilter('All');
+    setAccountFilter('All');
+    setTransactionTypeFilter('All');
+    setTransactionDateRange('All');
   }
 
   function toggleTransactionFlag(transactionId: string, field: 'isStarred' | 'isRecurring'): void {
@@ -672,16 +784,110 @@ export function FinanceTools({
           ))}
           {!data.transfers.length ? <Text style={[styles.muted, styles.emptyState]}>No transfers recorded yet.</Text> : null}
         </View>
+        <View style={styles.card}>
+          <Heading
+            title="Savings goals"
+            subtitle="Track progress locally. Contributions do not change account balances, monthly income, expenses, or budgets."
+          />
+          <Chips
+            values={['Emergency Fund', 'Travel']}
+            selected={goalTitle}
+            onSelect={setGoalTitle}
+          />
+          <TextInput value={goalTitle} onChangeText={setGoalTitle} placeholder="Goal name, e.g. Home deposit" style={styles.input} />
+          <View style={styles.row}>
+            <TextInput
+              value={goalTargetAmount}
+              onChangeText={setGoalTargetAmount}
+              keyboardType="decimal-pad"
+              placeholder="Target amount (₹)"
+              style={[styles.input, styles.half]}
+            />
+            <TextInput
+              value={goalInitialSavedAmount}
+              onChangeText={setGoalInitialSavedAmount}
+              keyboardType="decimal-pad"
+              placeholder="Already saved (optional)"
+              style={[styles.input, styles.half]}
+            />
+          </View>
+          <Action label="Create savings goal" onPress={createSavingsGoal} />
+          {data.savingsGoals.length ? data.savingsGoals.map((goal) => {
+            const progress = Math.min(100, Math.max(0, goal.savedAmount / goal.targetAmount * 100));
+            const contribution = goalContributions[goal.id] ?? '';
+            return (
+              <View key={goal.id} style={styles.savingsGoalCard}>
+                <View style={styles.savingsGoalHeader}>
+                  <Text style={styles.title}>{goal.title}</Text>
+                  <Text style={styles.savingsGoalPercent}>{Math.round(progress)}%</Text>
+                </View>
+                <View
+                  accessibilityRole="progressbar"
+                  accessibilityLabel={`${goal.title} savings progress`}
+                  accessibilityValue={{ min: 0, max: 100, now: Math.round(progress) }}
+                  style={styles.savingsGoalTrack}
+                >
+                  <View style={[styles.savingsGoalProgress, { width: `${progress}%` }]} />
+                </View>
+                <Text style={styles.muted}>{formatInr(goal.savedAmount)} saved of {formatInr(goal.targetAmount)}</Text>
+                <View style={styles.savingsGoalQuickActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Contribute ₹500 to ${goal.title}`}
+                    onPress={() => contributeToSavingsGoal(goal.id, 500)}
+                    style={styles.savingsGoalQuickButton}
+                  >
+                    <Text style={styles.savingsGoalQuickText}>+ ₹500</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Contribute ₹1,000 to ${goal.title}`}
+                    onPress={() => contributeToSavingsGoal(goal.id, 1000)}
+                    style={styles.savingsGoalQuickButton}
+                  >
+                    <Text style={styles.savingsGoalQuickText}>+ ₹1,000</Text>
+                  </Pressable>
+                  <TextInput
+                    value={contribution}
+                    onChangeText={(value) => setGoalContributions((current) => ({ ...current, [goal.id]: value }))}
+                    keyboardType="decimal-pad"
+                    placeholder="Other amount"
+                    style={[styles.input, styles.savingsGoalAmountInput]}
+                  />
+                  <Action label="Add" onPress={() => contributeToSavingsGoal(goal.id, money(contribution))} />
+                </View>
+              </View>
+            );
+          }) : (
+            <Text style={[styles.muted, styles.emptyState]}>No savings goals yet. Create one above to track progress toward a target.</Text>
+          )}
+        </View>
       </>
     );
   }
 
   function renderTransactions(): React.JSX.Element {
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const weekStartDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+    const weekStart = `${weekStartDate.getFullYear()}-${String(weekStartDate.getMonth() + 1).padStart(2, '0')}-${String(weekStartDate.getDate()).padStart(2, '0')}`;
+    const filterActive = Boolean(search.trim())
+      || categoryFilter !== 'All'
+      || accountFilter !== 'All'
+      || transactionTypeFilter !== 'All'
+      || transactionDateRange !== 'All';
     const filtered = data.transactions.filter((transaction) => {
       const query = search.trim().toLowerCase();
-      return (!query || `${transaction.merchant} ${transaction.notes} ${transaction.tags.join(' ')}`.toLowerCase().includes(query))
+      const accountName = data.accounts.find((account) => account.id === transaction.accountId)?.name ?? '';
+      const matchesDateRange = transactionDateRange === 'All'
+        || (transactionDateRange === 'Today' && transaction.date === today)
+        || (transactionDateRange === 'This Week' && transaction.date >= weekStart && transaction.date <= today)
+        || (transactionDateRange === 'This Month' && transaction.date.slice(0, 7) === today.slice(0, 7));
+      return (!query || `${transaction.merchant} ${transaction.notes} ${transaction.tags.join(' ')} ${transaction.category} ${accountName}`.toLowerCase().includes(query))
         && (categoryFilter === 'All' || transaction.category === categoryFilter)
-        && (accountFilter === 'All' || transaction.accountId === accountFilter);
+        && (accountFilter === 'All' || transaction.accountId === accountFilter)
+        && (transactionTypeFilter === 'All' || transaction.type === transactionTypeFilter)
+        && matchesDateRange;
     }).sort((left, right) => right.date.localeCompare(left.date));
     const dayTransactions = filtered.filter((transaction) => transaction.date === selectedDate);
     const dailyIncome = dayTransactions.filter((transaction) => transaction.type === 'Credit').reduce((sum, item) => sum + item.amount, 0);
@@ -726,18 +932,107 @@ export function FinanceTools({
                 const nextType = value as TransactionType;
                 setQuickType(nextType);
                 setQuickCategory(nextType === 'Debit' ? categories[0] : INCOME_CATEGORIES[0]);
+                if (nextType === 'Credit') {
+                  setQuickSplitEnabled(false);
+                  setQuickSplits([]);
+                }
               }} />
               <Chips values={quickCategories} selected={quickCategory} onSelect={setQuickCategory} />
+              {quickType === 'Debit' ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: quickSplitEnabled }}
+                    onPress={() => {
+                      if (quickSplitEnabled) {
+                        setQuickSplitEnabled(false);
+                        setQuickSplits([]);
+                      } else {
+                        const secondCategory = categories.find((category) => category !== quickCategory) ?? quickCategory;
+                        setQuickSplits([
+                          { id: makeId('split'), category: quickCategory, amount: '' },
+                          { id: makeId('split'), category: secondCategory, amount: '' },
+                        ]);
+                        setQuickSplitEnabled(true);
+                      }
+                    }}
+                    style={styles.action}
+                  >
+                    <Text style={styles.actionText}>{quickSplitEnabled ? 'Use one category' : 'Split expense across categories'}</Text>
+                  </Pressable>
+                  {quickSplitEnabled ? (
+                    <View style={styles.quickCard}>
+                      {quickSplits.map((portion, index) => (
+                        <View key={portion.id} style={styles.quickSplitRow}>
+                          <View style={styles.row}>
+                            <Text style={styles.label}>PORTION {index + 1}</Text>
+                            {quickSplits.length > 2 ? (
+                              <Pressable onPress={() => setQuickSplits(quickSplits.filter((item) => item.id !== portion.id))}>
+                                <Text style={styles.actionDangerText}>Remove</Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                          <TextInput
+                            value={portion.amount}
+                            onChangeText={(value) => setQuickSplits(quickSplits.map((item) => item.id === portion.id ? { ...item, amount: value } : item))}
+                            placeholder="Portion amount (₹)"
+                            keyboardType="decimal-pad"
+                            style={styles.input}
+                          />
+                          <Chips
+                            values={categories}
+                            selected={portion.category}
+                            onSelect={(category) => setQuickSplits(quickSplits.map((item) => item.id === portion.id ? { ...item, category } : item))}
+                          />
+                        </View>
+                      ))}
+                      <Action
+                        label="Add another portion"
+                        onPress={() => setQuickSplits([...quickSplits, {
+                          id: makeId('split'),
+                          category: categories.find((category) => !quickSplits.some((item) => item.category === category)) ?? categories[0],
+                          amount: '',
+                        }])}
+                      />
+                    </View>
+                  ) : null}
+                </>
+              ) : null}
               <Chips values={data.accounts.map((account) => account.id)} labels={data.accounts.map((account) => account.name)} selected={quickAccount} onSelect={setQuickAccountSelection} />
               {data.customTags.length ? <TagSelection tags={data.customTags} selected={quickTags} onToggle={(tag) => setQuickTags(quickTags.includes(tag) ? quickTags.filter((item) => item !== tag) : [...quickTags, tag])} /> : null}
+              <TextInput
+                value={quickTagDraft}
+                onChangeText={setQuickTagDraft}
+                placeholder="Optional tags: trip, shared"
+                style={styles.input}
+              />
               <Action label={`Add ${quickType === 'Debit' ? 'expense' : 'income'}`} onPress={createQuickTransaction} />
             </View>
           ) : null}
-          <TextInput value={search} onChangeText={setSearch} placeholder="Search merchant, notes, or tags" style={styles.input} />
+          {pendingDuplicate ? (
+            <View style={styles.duplicateWarning}>
+              <Text style={styles.duplicateWarningTitle}>Possible duplicate entry</Text>
+              <Text style={styles.duplicateWarningText}>
+                {pendingDuplicate.length > 1
+                  ? `${pendingDuplicate.length} split portions for ${pendingDuplicate[0].merchant} include an entry saved within the last 10 minutes.`
+                  : `${formatInr(pendingDuplicate[0].amount)} · ${pendingDuplicate[0].merchant} · ${pendingDuplicate[0].category} was saved within the last 10 minutes.`}
+              </Text>
+              <View style={styles.duplicateActions}>
+                <Action label="Save Anyway" onPress={confirmDuplicateTransaction} />
+                <Action label="Cancel" onPress={() => setPendingDuplicate(null)} />
+              </View>
+            </View>
+          ) : null}
+          <TextInput value={search} onChangeText={setSearch} placeholder="Search merchant, description, category, or account" style={styles.input} />
+          <Text style={styles.label}>DATE RANGE</Text>
+          <Chips values={['Today', 'This Week', 'This Month', 'All']} selected={transactionDateRange} onSelect={setTransactionDateRange} />
+          <Text style={styles.label}>TYPE</Text>
+          <Chips values={['All', 'Debit', 'Credit']} labels={['All types', 'Expense', 'Income']} selected={transactionTypeFilter} onSelect={setTransactionTypeFilter} />
           <Text style={styles.label}>CATEGORY</Text>
           <Chips values={['All', ...allCategories]} selected={categoryFilter} onSelect={setCategoryFilter} />
           <Text style={styles.label}>ACCOUNT</Text>
           <Chips values={['All', ...data.accounts.map((account) => account.id)]} labels={['All accounts', ...data.accounts.map((account) => account.name)]} selected={accountFilter} onSelect={setAccountFilter} />
+          {filterActive ? <Pressable onPress={resetTransactionFilters} style={styles.resetFilters}><MaterialCommunityIcons name="filter-remove-outline" size={16} color={colors.green} /><Text style={styles.resetFiltersText}>Reset filters</Text></Pressable> : null}
           <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous</Text></Pressable><Text style={styles.title}>{monthLabel(selectedMonth)}</Text><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next ›</Text></Pressable></View>
           {viewMode === 'Daily' ? (
             <>
@@ -772,6 +1067,7 @@ export function FinanceTools({
   }
 
   function renderStats(): React.JSX.Element {
+    const insights = getSmartFinancialInsights(data.transactions, data.budgets);
     const type: TransactionType = statsType === 'Income' ? 'Credit' : 'Debit';
     const totals = new Map<string, number>();
     for (const transaction of monthTransactions.filter((item) => item.type === type)) {
@@ -787,7 +1083,103 @@ export function FinanceTools({
       offset += length;
       return segment;
     });
+    const paceCopy = {
+      fast: 'Spending is ahead of month progress',
+      slow: 'Spending is below month progress',
+      'on-track': 'On track with month progress',
+      'no-budget': 'Add a budget to track your pace',
+      'no-spend': 'No expenses recorded this month',
+    }[insights.spendingPace];
+    const paceColor = insights.spendingPace === 'fast'
+      ? colors.expense
+      : insights.spendingPace === 'slow' || insights.spendingPace === 'on-track'
+        ? colors.income
+        : colors.muted;
+    const categoryChangeCopy = insights.currentTopCategory && insights.previousTopCategory
+      ? insights.currentTopCategory.category === insights.previousTopCategory.category
+        ? `${insights.currentTopCategory.category} remains your top category`
+        : `${insights.currentTopCategory.category} replaced ${insights.previousTopCategory.category}`
+      : insights.currentTopCategory
+        ? `${insights.currentTopCategory.category} leads this month`
+        : insights.previousTopCategory
+          ? 'No category spend recorded this month'
+          : 'Not enough expense history yet';
+    const categorySpendDelta = insights.currentTopCategory && insights.previousMonthSpendForCurrentTop !== null
+      ? insights.currentTopCategory.amount - insights.previousMonthSpendForCurrentTop
+      : null;
+    const categoryChangeDetail = insights.currentTopCategory && insights.previousTopCategory
+      ? insights.currentTopCategory.category === insights.previousTopCategory.category
+        ? categorySpendDelta === 0
+          ? 'Spend is unchanged vs last month.'
+          : `${categorySpendDelta !== null && categorySpendDelta > 0 ? 'Up' : 'Down'} ${formatInr(Math.abs(categorySpendDelta ?? 0))} vs last month.`
+        : `Last month’s top category was ${insights.previousTopCategory.category}.`
+      : insights.currentTopCategory
+        ? `No ${monthLabel(insights.previousMonth)} activity to compare yet.`
+        : insights.previousTopCategory
+          ? `${insights.previousTopCategory.category} led ${monthLabel(insights.previousMonth)}.`
+          : 'Log expenses to see how your category mix changes month to month.';
     return (
+      <>
+      <View style={styles.insightsCard}>
+        <View style={styles.insightsHeader}>
+          <View style={styles.insightsHeaderIcon}><MaterialCommunityIcons name="lightbulb-on-outline" size={19} color={colors.green} /></View>
+          <View style={styles.grow}>
+            <Text style={styles.sectionTitle}>Smart insights</Text>
+            <Text style={styles.muted}>Local analysis · {monthLabel(insights.currentMonth)}</Text>
+          </View>
+          <Text style={styles.insightsLocalTag}>ON DEVICE</Text>
+        </View>
+        <View style={styles.insightRow}>
+          <View style={styles.insightIcon}><MaterialCommunityIcons name="wallet-outline" size={17} color={colors.green} /></View>
+          <View style={styles.insightCopy}>
+            <Text style={styles.insightLabel}>Daily safe to spend</Text>
+            <Text style={insights.dailySafeToSpend === null ? styles.insightValueMuted : styles.insightValue}>
+              {insights.dailySafeToSpend === null ? 'Set a monthly cap' : formatInr(insights.dailySafeToSpend)}
+            </Text>
+            <Text style={styles.insightDetail}>
+              {insights.dailySafeToSpend === null
+                ? 'Add a monthly or category budget to see a daily allowance.'
+                : `${insights.budgetScope === 'categories' ? 'Across category caps, ' : ''}${formatInr(insights.remainingBudget ?? 0)} remaining across ${insights.daysRemaining} day${insights.daysRemaining === 1 ? '' : 's'}, including today.`}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.insightRow}>
+          <View style={styles.insightIcon}><MaterialCommunityIcons name="speedometer" size={17} color={paceColor} /></View>
+          <View style={styles.insightCopy}>
+            <Text style={styles.insightLabel}>Spending pace</Text>
+            <Text style={[styles.insightValue, { color: paceColor }]}>{paceCopy}</Text>
+            <Text style={styles.insightDetail}>
+              {insights.monthlyBudget === null
+                ? 'Set a monthly cap to compare spend with the progress of the month.'
+                : insights.spendingPace === 'no-spend'
+                  ? `Pace appears after an expense in ${insights.budgetScope === 'categories' ? 'a budgeted category' : 'this month'}.`
+                  : `${formatInr(insights.budgetedSpend)} of ${formatInr(insights.monthlyBudget)} used · ${Math.round(insights.budgetSpendPercent ?? 0)}% of budget vs ${Math.round(insights.monthProgressPercent)}% of month.`}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.insightRow}>
+          <View style={styles.insightIcon}><MaterialCommunityIcons name="chart-timeline-variant" size={17} color={colors.green} /></View>
+          <View style={styles.insightCopy}>
+            <Text style={styles.insightLabel}>Top category vs last month</Text>
+            <Text style={styles.insightValue}>{categoryChangeCopy}</Text>
+            <Text style={styles.insightDetail}>{categoryChangeDetail}</Text>
+          </View>
+        </View>
+        {insights.monthlyBudget === null || !insights.budgetedExpenseCount ? (
+          <View style={styles.insightGuidance}>
+            <MaterialCommunityIcons name="information-outline" size={16} color={colors.blueInk} />
+            <Text style={styles.insightGuidanceText}>
+              {insights.monthlyBudget === null
+                ? 'Add a budget cap and track expenses to unlock a personalized daily allowance and pace.'
+                : `Track an expense${insights.budgetScope === 'categories' ? ' in a budgeted category' : ''} to compare your spending pace with the month so far.`}
+            </Text>
+            <Pressable onPress={() => onNavigate(insights.monthlyBudget === null ? 'budgets' : 'transactions')} style={styles.insightAction}>
+              <Text style={styles.insightActionText}>{insights.monthlyBudget === null ? 'Set budget' : 'Add expense'}</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        <Text style={styles.insightFootnote}>Calculated on this device from your saved transactions and budget caps.</Text>
+      </View>
       <View style={styles.card}>
         <Heading title="Monthly stats" subtitle={monthLabel(selectedMonth)} />
         <View style={styles.segmentRow}>{(['Expense', 'Income'] as const).map((item) => <Pressable key={item} onPress={() => setStatsType(item)} style={[styles.segment, statsType === item && styles.segmentActive]}><Text style={[styles.segmentText, statsType === item && styles.segmentTextActive]}>{item}</Text></Pressable>)}</View>
@@ -812,6 +1204,7 @@ export function FinanceTools({
         ) : null}
         <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous month</Text></Pressable><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next month ›</Text></Pressable></View>
       </View>
+      </>
     );
   }
 
@@ -1067,6 +1460,37 @@ function createFinanceStyles(colors: ThemePalette) {
   pageTitle: { color: INK, fontSize: 25, fontWeight: '800', letterSpacing: -0.5 },
   pageSubtitle: { color: MUTED, fontSize: 13, lineHeight: 20, marginTop: 5 },
   card: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, padding: 18, gap: 14, shadowColor: GREEN, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
+  insightsCard: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, borderTopWidth: 3, borderTopColor: GREEN_STRONG, padding: 16, gap: 11 },
+  insightsHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 2 },
+  insightsHeaderIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: GREEN_SOFT, alignItems: 'center', justifyContent: 'center' },
+  insightsLocalTag: { color: GREEN, backgroundColor: GREEN_SOFT, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5, fontSize: 8, fontWeight: '900', letterSpacing: 0.5 },
+  insightRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 11, backgroundColor: SUBTLE_SURFACE, borderRadius: 13, borderWidth: 1, borderColor: BORDER },
+  insightIcon: { width: 30, height: 30, borderRadius: 10, backgroundColor: SURFACE, alignItems: 'center', justifyContent: 'center' },
+  insightCopy: { flex: 1, minWidth: 0, gap: 3 },
+  insightLabel: { color: MUTED, fontSize: 10, fontWeight: '800', letterSpacing: 0.35 },
+  insightValue: { color: INK, fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  insightValueMuted: { color: MUTED, fontSize: 13, fontWeight: '800' },
+  insightDetail: { color: MUTED, fontSize: 10, lineHeight: 15 },
+  insightGuidance: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: 11, backgroundColor: colors.blueSoft, borderRadius: 12 },
+  insightGuidanceText: { flex: 1, minWidth: 150, color: colors.blueInk, fontSize: 10, lineHeight: 15 },
+  insightAction: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 7 },
+  insightActionText: { color: GREEN, fontSize: 10, fontWeight: '900' },
+  insightFootnote: { color: MUTED, fontSize: 9, lineHeight: 14, textAlign: 'center' },
+  duplicateWarning: { gap: 8, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: colors.warning, backgroundColor: WARNING_SOFT },
+  duplicateWarningTitle: { color: WARNING, fontSize: 12, fontWeight: '900' },
+  duplicateWarningText: { color: INK, fontSize: 11, lineHeight: 16 },
+  duplicateActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  savingsGoalCard: { gap: 9, padding: 13, backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, borderRadius: 14 },
+  savingsGoalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  savingsGoalPercent: { color: GREEN, fontSize: 12, fontWeight: '900', fontVariant: ['tabular-nums'] },
+  savingsGoalTrack: { height: 9, borderRadius: 6, backgroundColor: DIVIDER, overflow: 'hidden' },
+  savingsGoalProgress: { height: '100%', borderRadius: 6, backgroundColor: GREEN_STRONG },
+  savingsGoalQuickActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7 },
+  savingsGoalQuickButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: BORDER, backgroundColor: GREEN_SOFT },
+  savingsGoalQuickText: { color: GREEN, fontSize: 10, fontWeight: '800' },
+  savingsGoalAmountInput: { flex: 1, minWidth: 115 },
+  resetFilters: { minHeight: 38, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, paddingHorizontal: 10, borderWidth: 1, borderColor: BORDER, borderRadius: 10, backgroundColor: GREEN_SOFT },
+  resetFiltersText: { color: GREEN, fontSize: 10, fontWeight: '800' },
   heading: { gap: 3, marginBottom: 2 },
   headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   sectionTitle: { color: INK, fontSize: 16, fontWeight: '800' },
@@ -1113,6 +1537,7 @@ function createFinanceStyles(colors: ThemePalette) {
   segmentTextActive: { color: GREEN },
   fab: { width: 40, height: 40, borderRadius: 20, backgroundColor: GREEN_STRONG, alignItems: 'center', justifyContent: 'center' },
   quickCard: { backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, padding: 12, borderRadius: 13, gap: 10 },
+  quickSplitRow: { gap: 8, paddingBottom: 9, borderBottomWidth: 1, borderBottomColor: DIVIDER },
   monthStepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
   stepperText: { color: MUTED, fontSize: 11, fontWeight: '800' },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },

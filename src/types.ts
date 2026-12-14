@@ -97,6 +97,14 @@ export interface BudgetCap {
   amount: number;
 }
 
+export interface SavingsGoal {
+  id: string;
+  title: string;
+  targetAmount: number;
+  savedAmount: number;
+  createdAt: string;
+}
+
 export interface RecurringBill {
   id: string;
   title: string;
@@ -148,6 +156,7 @@ export interface AppData {
   accounts: Account[];
   transfers: AccountTransfer[];
   budgets: BudgetCap[];
+  savingsGoals: SavingsGoal[];
   customCategories: CustomCategory[];
   customTags: string[];
   merchantRules: MerchantCategoryRule[];
