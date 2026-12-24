@@ -62,7 +62,8 @@
         }
       ],
       "expo-secure-store",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-mail-composer"
     ],
     "extra": {
       "router": {

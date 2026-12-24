@@ -32,6 +32,7 @@ import {
 } from './src/services/geminiService';
 import { accountForSms, categoryFromMerchantRules, createEmptyAppData, findDuplicateTransaction } from './src/services/financeData';
 import { findRecentDuplicateEntry } from './src/services/duplicateEntry';
+import { getPreviousMonth } from './src/services/monthlyReport';
 import { parseTransactionTags, splitTransactionAmounts } from './src/services/transactionEntries';
 import { useTheme } from './src/theme/ThemeProvider';
 import type { ThemePalette } from './src/theme/palette';
@@ -163,6 +164,13 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   } | null>(null);
   const { width } = useWindowDimensions();
   const wide = width >= 760;
+  const reportReminderCurrentMonth = todayString().slice(0, 7);
+  const reportReminderPreviousMonth = getPreviousMonth(reportReminderCurrentMonth);
+  const reportReminderDay = Number(todayString().slice(8, 10));
+  const showMonthlyReportReminder = hydrated
+    && reportReminderDay <= 3
+    && data.settings.monthlyReportSentMonth !== reportReminderPreviousMonth
+    && data.settings.monthlyReportReminderDismissedMonth !== reportReminderCurrentMonth;
   const chatScrollRef = useRef<ScrollViewInstance | null>(null);
 
   useEffect(() => {
@@ -1525,6 +1533,31 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
           <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.amberInk} />
         </Pressable>
       ) : null}
+      {showMonthlyReportReminder ? (
+        <View style={styles.monthlyReportReminderRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open monthly expense email report"
+            onPress={() => router.navigate('/(tabs)/stats')}
+            style={styles.reminderBanner}
+          >
+            <MaterialCommunityIcons name="email-outline" size={16} color={COLORS.amberInk} />
+            <Text style={styles.reminderBannerText}>Monthly report ready · {reportReminderPreviousMonth}</Text>
+            <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.amberInk} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss monthly report reminder"
+            onPress={() => applyData((current) => ({
+              ...current,
+              settings: { ...current.settings, monthlyReportReminderDismissedMonth: reportReminderCurrentMonth },
+            }))}
+            style={styles.reminderDismissButton}
+          >
+            <MaterialCommunityIcons name="close" size={17} color={COLORS.amberInk} />
+          </Pressable>
+        </View>
+      ) : null}
       {!hydrated ? (
         <View style={styles.loadingScreen}>
           <ActivityIndicator size="large" color={COLORS.green} />
@@ -1745,6 +1778,8 @@ function createAppStyles(COLORS: ThemePalette) {
   duplicateSaveText: { color: COLORS.onGreen, fontSize: 12, fontWeight: '800' },
   reminderBanner: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 15, backgroundColor: COLORS.warningSoft },
   reminderBannerText: { flex: 1, color: COLORS.amberInk, fontSize: 11, fontWeight: '700' },
+  monthlyReportReminderRow: { flexDirection: 'row', alignItems: 'stretch', backgroundColor: COLORS.warningSoft },
+  reminderDismissButton: { minWidth: 42, alignItems: 'center', justifyContent: 'center' },
   screenWrap: { flex: 1 },
   lockScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, gap: 13 },
   lockIcon: { width: 58, height: 58, borderRadius: 19, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center' },

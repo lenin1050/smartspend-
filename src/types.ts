@@ -130,6 +130,9 @@ export interface AppSettings {
   passcodeSalt: string;
   passcodeHash: string;
   themeMode: ThemeMode;
+  monthlyReportEmail: string;
+  monthlyReportSentMonth: string;
+  monthlyReportReminderDismissedMonth: string;
 }
 
 export interface ChatMessage {

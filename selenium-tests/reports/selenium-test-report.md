@@ -1,19 +1,19 @@
 # SmartSpendAI Selenium Web E2E Report
 
 - **Mode:** mock
-- **Total:** 326
-- **Passed:** 326
+- **Total:** 327
+- **Passed:** 327
 - **Failed:** 0
 - **Skipped:** 0
 - **Pass rate:** 100.00%
-- **Execution time:** 3224 ms
+- **Execution time:** 3234 ms
 
 | Test ID | Module | Scenario | Status | Duration (ms) |
 |---|---|---|---|---:|
-| WEB-ML-001 | Offline ML / Naive Bayes | Food merchant classification variation 1 | Passed | 1 |
+| WEB-ML-001 | Offline ML / Naive Bayes | Food merchant classification variation 1 | Passed | 0 |
 | WEB-ML-002 | Offline ML / Naive Bayes | Food merchant classification variation 2 | Passed | 0 |
 | WEB-ML-003 | Offline ML / Naive Bayes | Food merchant classification variation 3 | Passed | 0 |
-| WEB-ML-004 | Offline ML / Naive Bayes | Food merchant classification variation 4 | Passed | 0 |
+| WEB-ML-004 | Offline ML / Naive Bayes | Food merchant classification variation 4 | Passed | 1 |
 | WEB-ML-005 | Offline ML / Naive Bayes | Food merchant classification variation 5 | Passed | 0 |
 | WEB-ML-006 | Offline ML / Naive Bayes | Food merchant classification variation 6 | Passed | 0 |
 | WEB-ML-007 | Offline ML / Naive Bayes | Food merchant classification variation 7 | Passed | 0 |
@@ -28,7 +28,7 @@
 | WEB-ML-016 | Offline ML / Naive Bayes | Food merchant classification variation 16 | Passed | 0 |
 | WEB-ML-017 | Offline ML / Naive Bayes | Food merchant classification variation 17 | Passed | 0 |
 | WEB-ML-018 | Offline ML / Naive Bayes | Food merchant classification variation 18 | Passed | 0 |
-| WEB-ML-019 | Offline ML / Naive Bayes | Food merchant classification variation 19 | Passed | 1 |
+| WEB-ML-019 | Offline ML / Naive Bayes | Food merchant classification variation 19 | Passed | 0 |
 | WEB-ML-020 | Offline ML / Naive Bayes | Food merchant classification variation 20 | Passed | 0 |
 | WEB-ML-021 | Offline ML / Naive Bayes | Food merchant classification variation 21 | Passed | 0 |
 | WEB-ML-022 | Offline ML / Naive Bayes | Food merchant classification variation 22 | Passed | 0 |
@@ -53,7 +53,7 @@
 | WEB-ML-041 | Offline ML / Naive Bayes | Travel merchant classification variation 3 | Passed | 0 |
 | WEB-ML-042 | Offline ML / Naive Bayes | Travel merchant classification variation 4 | Passed | 0 |
 | WEB-ML-043 | Offline ML / Naive Bayes | Travel merchant classification variation 5 | Passed | 0 |
-| WEB-ML-044 | Offline ML / Naive Bayes | Travel merchant classification variation 6 | Passed | 0 |
+| WEB-ML-044 | Offline ML / Naive Bayes | Travel merchant classification variation 6 | Passed | 1 |
 | WEB-ML-045 | Offline ML / Naive Bayes | Travel merchant classification variation 7 | Passed | 0 |
 | WEB-ML-046 | Offline ML / Naive Bayes | Travel merchant classification variation 8 | Passed | 0 |
 | WEB-ML-047 | Offline ML / Naive Bayes | Travel merchant classification variation 9 | Passed | 0 |
@@ -61,7 +61,7 @@
 | WEB-ML-049 | Offline ML / Naive Bayes | Travel merchant classification variation 11 | Passed | 0 |
 | WEB-ML-050 | Offline ML / Naive Bayes | Travel merchant classification variation 12 | Passed | 0 |
 | WEB-ML-051 | Offline ML / Naive Bayes | Travel merchant classification variation 13 | Passed | 0 |
-| WEB-ML-052 | Offline ML / Naive Bayes | Travel merchant classification variation 14 | Passed | 1 |
+| WEB-ML-052 | Offline ML / Naive Bayes | Travel merchant classification variation 14 | Passed | 0 |
 | WEB-ML-053 | Offline ML / Naive Bayes | Travel merchant classification variation 15 | Passed | 0 |
 | WEB-ML-054 | Offline ML / Naive Bayes | Travel merchant classification variation 16 | Passed | 0 |
 | WEB-ML-055 | Offline ML / Naive Bayes | Travel merchant classification variation 17 | Passed | 0 |
@@ -106,7 +106,7 @@
 | WEB-ML-094 | Offline ML / Naive Bayes | Bills merchant classification variation 18 | Passed | 0 |
 | WEB-ML-095 | Offline ML / Naive Bayes | Bills merchant classification variation 19 | Passed | 0 |
 | WEB-ML-096 | Offline ML / Naive Bayes | Bills merchant classification variation 20 | Passed | 0 |
-| WEB-ML-097 | Offline ML / Naive Bayes | Bills merchant classification variation 21 | Passed | 0 |
+| WEB-ML-097 | Offline ML / Naive Bayes | Bills merchant classification variation 21 | Passed | 1 |
 | WEB-ML-098 | Offline ML / Naive Bayes | Bills merchant classification variation 22 | Passed | 0 |
 | WEB-ML-099 | Offline ML / Naive Bayes | Bills merchant classification variation 23 | Passed | 0 |
 | WEB-ML-100 | Offline ML / Naive Bayes | Bills merchant classification variation 24 | Passed | 0 |
@@ -118,13 +118,13 @@
 | WEB-ML-106 | Offline ML / Naive Bayes | Bills merchant classification variation 30 | Passed | 0 |
 | WEB-ML-107 | Offline ML / Naive Bayes | Bills merchant classification variation 31 | Passed | 0 |
 | WEB-ML-108 | Offline ML / Naive Bayes | Bills merchant classification variation 32 | Passed | 0 |
-| WEB-ML-109 | Offline ML / Naive Bayes | Bills merchant classification variation 33 | Passed | 1 |
+| WEB-ML-109 | Offline ML / Naive Bayes | Bills merchant classification variation 33 | Passed | 0 |
 | WEB-ML-110 | Offline ML / Naive Bayes | Bills merchant classification variation 34 | Passed | 0 |
 | WEB-ML-111 | Offline ML / Naive Bayes | Bills merchant classification variation 35 | Passed | 0 |
 | WEB-ML-112 | Offline ML / Naive Bayes | Bills merchant classification variation 36 | Passed | 0 |
 | WEB-ML-113 | Offline ML / Naive Bayes | Bills merchant classification variation 37 | Passed | 0 |
 | WEB-ML-114 | Offline ML / Naive Bayes | Bills merchant classification variation 38 | Passed | 0 |
-| WEB-ML-115 | Offline ML / Naive Bayes | Shopping merchant classification variation 1 | Passed | 0 |
+| WEB-ML-115 | Offline ML / Naive Bayes | Shopping merchant classification variation 1 | Passed | 1 |
 | WEB-ML-116 | Offline ML / Naive Bayes | Shopping merchant classification variation 2 | Passed | 0 |
 | WEB-ML-117 | Offline ML / Naive Bayes | Shopping merchant classification variation 3 | Passed | 0 |
 | WEB-ML-118 | Offline ML / Naive Bayes | Shopping merchant classification variation 4 | Passed | 0 |
@@ -148,7 +148,7 @@
 | WEB-ML-136 | Offline ML / Naive Bayes | Shopping merchant classification variation 22 | Passed | 0 |
 | WEB-ML-137 | Offline ML / Naive Bayes | Shopping merchant classification variation 23 | Passed | 0 |
 | WEB-ML-138 | Offline ML / Naive Bayes | Shopping merchant classification variation 24 | Passed | 0 |
-| WEB-ML-139 | Offline ML / Naive Bayes | Shopping merchant classification variation 25 | Passed | 1 |
+| WEB-ML-139 | Offline ML / Naive Bayes | Shopping merchant classification variation 25 | Passed | 0 |
 | WEB-ML-140 | Offline ML / Naive Bayes | Shopping merchant classification variation 26 | Passed | 0 |
 | WEB-ML-141 | Offline ML / Naive Bayes | Shopping merchant classification variation 27 | Passed | 0 |
 | WEB-ML-142 | Offline ML / Naive Bayes | Shopping merchant classification variation 28 | Passed | 0 |
@@ -176,7 +176,7 @@
 | WEB-ML-164 | Offline ML / Naive Bayes | Health merchant classification variation 12 | Passed | 0 |
 | WEB-ML-165 | Offline ML / Naive Bayes | Health merchant classification variation 13 | Passed | 0 |
 | WEB-ML-166 | Offline ML / Naive Bayes | Health merchant classification variation 14 | Passed | 0 |
-| WEB-ML-167 | Offline ML / Naive Bayes | Health merchant classification variation 15 | Passed | 1 |
+| WEB-ML-167 | Offline ML / Naive Bayes | Health merchant classification variation 15 | Passed | 0 |
 | WEB-ML-168 | Offline ML / Naive Bayes | Health merchant classification variation 16 | Passed | 0 |
 | WEB-ML-169 | Offline ML / Naive Bayes | Health merchant classification variation 17 | Passed | 0 |
 | WEB-ML-170 | Offline ML / Naive Bayes | Health merchant classification variation 18 | Passed | 0 |
@@ -187,7 +187,7 @@
 | WEB-ML-175 | Offline ML / Naive Bayes | Health merchant classification variation 23 | Passed | 0 |
 | WEB-ML-176 | Offline ML / Naive Bayes | Health merchant classification variation 24 | Passed | 0 |
 | WEB-ML-177 | Offline ML / Naive Bayes | Health merchant classification variation 25 | Passed | 0 |
-| WEB-ML-178 | Offline ML / Naive Bayes | Health merchant classification variation 26 | Passed | 0 |
+| WEB-ML-178 | Offline ML / Naive Bayes | Health merchant classification variation 26 | Passed | 1 |
 | WEB-ML-179 | Offline ML / Naive Bayes | Health merchant classification variation 27 | Passed | 0 |
 | WEB-ML-180 | Offline ML / Naive Bayes | Health merchant classification variation 28 | Passed | 0 |
 | WEB-ML-181 | Offline ML / Naive Bayes | Health merchant classification variation 29 | Passed | 0 |
@@ -246,7 +246,7 @@
 | WEB-ML-234 | Offline ML / Naive Bayes | Transfer merchant classification variation 6 | Passed | 0 |
 | WEB-ML-235 | Offline ML / Naive Bayes | Transfer merchant classification variation 7 | Passed | 0 |
 | WEB-ML-236 | Offline ML / Naive Bayes | Transfer merchant classification variation 8 | Passed | 0 |
-| WEB-ML-237 | Offline ML / Naive Bayes | Transfer merchant classification variation 9 | Passed | 1 |
+| WEB-ML-237 | Offline ML / Naive Bayes | Transfer merchant classification variation 9 | Passed | 0 |
 | WEB-ML-238 | Offline ML / Naive Bayes | Transfer merchant classification variation 10 | Passed | 0 |
 | WEB-ML-239 | Offline ML / Naive Bayes | Transfer merchant classification variation 11 | Passed | 0 |
 | WEB-ML-240 | Offline ML / Naive Bayes | Transfer merchant classification variation 12 | Passed | 0 |
@@ -276,7 +276,7 @@
 | WEB-ML-264 | Offline ML / Naive Bayes | Transfer merchant classification variation 36 | Passed | 0 |
 | WEB-ML-265 | Offline ML / Naive Bayes | Transfer merchant classification variation 37 | Passed | 0 |
 | WEB-ML-266 | Offline ML / Naive Bayes | Transfer merchant classification variation 38 | Passed | 0 |
-| WEB-ML-267 | Offline ML / Naive Bayes | Other merchant classification variation 1 | Passed | 0 |
+| WEB-ML-267 | Offline ML / Naive Bayes | Other merchant classification variation 1 | Passed | 1 |
 | WEB-ML-268 | Offline ML / Naive Bayes | Other merchant classification variation 2 | Passed | 0 |
 | WEB-ML-269 | Offline ML / Naive Bayes | Other merchant classification variation 3 | Passed | 0 |
 | WEB-ML-270 | Offline ML / Naive Bayes | Other merchant classification variation 4 | Passed | 0 |
@@ -315,7 +315,7 @@
 | WEB-ML-303 | Offline ML / Naive Bayes | Other merchant classification variation 37 | Passed | 0 |
 | WEB-ML-304 | Offline ML / Naive Bayes | Other merchant classification variation 38 | Passed | 0 |
 | WEB-E2E-001 | Overview dashboard | Web smoke: Overview dashboard | Passed (Mock) | 0 |
-| WEB-E2E-002 | Navigation | Web smoke: Navigation | Passed (Mock) | 0 |
+| WEB-E2E-002 | Navigation | Web smoke: Navigation | Passed (Mock) | 1 |
 | WEB-E2E-003 | SMS Tracker | Web smoke: SMS Tracker | Passed (Mock) | 0 |
 | WEB-E2E-004 | Bills & Entry | Web smoke: Bills & Entry | Passed (Mock) | 0 |
 | WEB-E2E-005 | AI Coach | Web smoke: AI Coach | Passed (Mock) | 0 |
@@ -323,16 +323,17 @@
 | WEB-E2E-007 | Form validation | Web smoke: Form validation | Passed (Mock) | 0 |
 | WEB-E2E-008 | Encrypted persistence | Web smoke: Encrypted persistence | Passed (Mock) | 0 |
 | WEB-E2E-009 | Accounts & transfers | Web smoke: Accounts & transfers | Passed (Mock) | 0 |
-| WEB-E2E-010 | Transaction calendar | Web smoke: Transaction calendar | Passed (Mock) | 1 |
+| WEB-E2E-010 | Transaction calendar | Web smoke: Transaction calendar | Passed (Mock) | 0 |
 | WEB-E2E-011 | Stats & budgets | Web smoke: Stats & budgets | Passed (Mock) | 0 |
 | WEB-E2E-012 | Backup & settings | Web smoke: Backup & settings | Passed (Mock) | 0 |
 | WEB-E2E-013 | Custom finance rules | Web smoke: Custom finance rules | Passed (Mock) | 0 |
 | WEB-E2E-014 | Coach prompts | Web smoke: Coach prompts | Passed (Mock) | 0 |
 | WEB-E2E-015 | Overview quick access | Web smoke: Overview quick access | Passed (Mock) | 0 |
 | WEB-E2E-016 | Overview quick add | Web smoke: Overview quick add | Passed (Mock) | 0 |
-| WEB-E2E-017 | Native text rendering | Web smoke: Native text rendering | Passed (Mock) | 2714 |
+| WEB-E2E-017 | Native text rendering | Web smoke: Native text rendering | Passed (Mock) | 2846 |
+| WEB-E2E-018 | Theme and branding | Web smoke: Theme and branding | Passed (Mock) | 0 |
 | WEB-FINANCE-001 | Legacy finance-data migration | Normalize a legacy transaction without an account or newer settings | Passed | 0 |
-| WEB-FINANCE-002 | Account balances | Calculate net worth across assets, card debt and an internal transfer | Passed | 1 |
+| WEB-FINANCE-002 | Account balances | Calculate net worth across assets, card debt and an internal transfer | Passed | 0 |
 | WEB-FINANCE-003 | SMS account tagging | Match SMS alerts to an account using the bank and account hint | Passed | 0 |
 | WEB-FINANCE-004 | Duplicate and merchant rules | Avoid duplicate entry and apply a custom merchant category rule | Passed | 0 |
-| WEB-FINANCE-005 | Recurring dates | Advance a monthly recurring bill from the end of January in a leap year | Passed | 1 |
+| WEB-FINANCE-005 | Recurring dates | Advance a monthly recurring bill from the end of January in a leap year | Passed | 2 |

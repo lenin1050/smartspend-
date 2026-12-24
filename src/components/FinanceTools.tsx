@@ -1,9 +1,10 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
+import * as MailComposer from 'expo-mail-composer';
 import * as Sharing from 'expo-sharing';
 import React, { useMemo, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { useAppData } from '../context/AppDataContext';
 import {
@@ -21,6 +22,7 @@ import { formatInr } from '../services/geminiService';
 import { findRecentDuplicateEntry } from '../services/duplicateEntry';
 import { parseTransactionTags, splitTransactionAmounts } from '../services/transactionEntries';
 import { getSmartFinancialInsights } from '../services/smartInsights';
+import { buildMonthlyExpenseReport, getPreviousMonth, monthlyExpenseReportToCsv } from '../services/monthlyReport';
 import { useTheme } from '../theme/ThemeProvider';
 import type { ThemePalette } from '../theme/palette';
 import {
@@ -108,6 +110,9 @@ export function FinanceTools({
   const [viewMode, setViewMode] = useState<'Daily' | 'Calendar' | 'Monthly'>('Daily');
   const [selectedDate, setSelectedDate] = useState(TODAY);
   const [selectedMonth, setSelectedMonth] = useState(MONTH);
+  const [reportMonth, setReportMonth] = useState(getPreviousMonth(MONTH));
+  const [reportAttachCsv, setReportAttachCsv] = useState(false);
+  const [reportNotice, setReportNotice] = useState('');
   const [statsType, setStatsType] = useState<'Income' | 'Expense'>('Expense');
   const [statsCategory, setStatsCategory] = useState('');
   const [search, setSearch] = useState('');
@@ -170,6 +175,10 @@ export function FinanceTools({
   const monthTransactions = useMemo(
     () => data.transactions.filter((transaction) => transaction.date.slice(0, 7) === selectedMonth),
     [data.transactions, selectedMonth],
+  );
+  const monthlyReport = useMemo(
+    () => buildMonthlyExpenseReport(reportMonth, data.transactions, data.budgets, data.savingsGoals),
+    [reportMonth, data.transactions, data.budgets, data.savingsGoals],
   );
 
   function patchData(patch: Partial<AppData>): void {
@@ -1066,6 +1075,115 @@ export function FinanceTools({
     );
   }
 
+  function reportEmailBody(): string {
+    const categoryLines = monthlyReport.topCategories.length
+      ? monthlyReport.topCategories.map((item, index) => `${index + 1}. ${item.category}: ${formatInr(item.amount)} (${Math.round(item.sharePercent)}%)`)
+      : ['No expense categories recorded.'];
+    const budgetLines = monthlyReport.budgets.length
+      ? monthlyReport.budgets.map((item) => `${item.category}: ${formatInr(item.actual)} actual / ${formatInr(item.limit)} budget`)
+      : ['No budgets set for this month.'];
+    const goalLines = monthlyReport.savingsGoals.length
+      ? monthlyReport.savingsGoals.map((item) => `${item.title}: ${formatInr(item.savedAmount)} / ${formatInr(item.targetAmount)} (${Math.round(item.progressPercent)}%)`)
+      : ['No savings goals set yet.'];
+
+    return [
+      `Trackyo monthly report · ${monthLabel(reportMonth)}`,
+      '',
+      `Total income: ${formatInr(monthlyReport.income)}`,
+      `Total expenses: ${formatInr(monthlyReport.expenses)}`,
+      `Net savings: ${formatInr(monthlyReport.netSavings)}`,
+      '',
+      'Top spending categories',
+      ...categoryLines,
+      '',
+      'Budget vs. actual',
+      ...budgetLines,
+      '',
+      'Savings goals (current progress)',
+      ...goalLines,
+      '',
+      'Generated locally on your device by Trackyo. No data was sent to a Trackyo server.',
+    ].join('\n');
+  }
+
+  function saveReportEmail(): boolean {
+    const recipient = data.settings.monthlyReportEmail.trim();
+    if (recipient && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      setReportNotice('Enter a valid email address, or leave it blank.');
+      return false;
+    }
+    updateData((current) => ({
+      ...current,
+      settings: { ...current.settings, monthlyReportEmail: recipient },
+    }));
+    setReportNotice(recipient ? 'Recipient saved in encrypted local settings.' : 'Recipient cleared from local settings.');
+    return true;
+  }
+
+  async function sendMonthlyReport(): Promise<void> {
+    const recipient = data.settings.monthlyReportEmail.trim();
+    if (recipient && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      setReportNotice('Enter a valid email address, or leave it blank.');
+      return;
+    }
+
+    const csv = monthlyExpenseReportToCsv(monthlyReport);
+    const subject = `Trackyo Monthly Expense Report - ${monthLabel(reportMonth)}`;
+    const body = reportEmailBody();
+    const mailto = `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+    try {
+      updateData((current) => ({
+        ...current,
+        settings: { ...current.settings, monthlyReportEmail: recipient },
+      }));
+
+      if (Platform.OS === 'web') {
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `trackyo-monthly-report-${reportMonth}.csv`;
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        await Linking.openURL(mailto);
+        setReportNotice('CSV downloaded and your email app was opened with the report draft. Send it from your email app.');
+        return;
+      }
+
+      if (await MailComposer.isAvailableAsync()) {
+        let attachments: string[] | undefined;
+        if (reportAttachCsv) {
+          const { File, Paths } = await import('expo-file-system');
+          const file = new File(Paths.cache, `trackyo-monthly-report-${reportMonth}.csv`);
+          file.create({ overwrite: true });
+          await file.write(csv);
+          attachments = [file.uri];
+        }
+        await MailComposer.composeAsync({
+          recipients: recipient ? [recipient] : [],
+          subject,
+          body,
+          ...(attachments ? { attachments } : {}),
+        });
+        setReportNotice('Email composer closed. Confirm whether you sent it, then mark the month as sent below.');
+        return;
+      }
+
+      await Linking.openURL(mailto);
+      setReportNotice('Email draft opened. Your device does not report whether it was sent; mark the month as sent after sending.');
+    } catch (error) {
+      setReportNotice(`Could not open the email draft: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  function markMonthlyReportSent(): void {
+    patchData({
+      settings: { ...data.settings, monthlyReportSentMonth: reportMonth },
+    });
+    setReportNotice(`${monthLabel(reportMonth)} marked as sent on this device.`);
+  }
+
   function renderStats(): React.JSX.Element {
     const insights = getSmartFinancialInsights(data.transactions, data.budgets);
     const type: TransactionType = statsType === 'Income' ? 'Credit' : 'Debit';
@@ -1120,6 +1238,114 @@ export function FinanceTools({
           : 'Log expenses to see how your category mix changes month to month.';
     return (
       <>
+      <View style={[styles.card, styles.monthlyReportCard]}>
+        <View style={styles.insightsHeader}>
+          <View style={styles.insightsHeaderIcon}><MaterialCommunityIcons name="email-outline" size={19} color={colors.green} /></View>
+          <View style={styles.grow}>
+            <Text style={styles.sectionTitle}>Monthly Email Report</Text>
+            <Text style={styles.muted}>Preview and compose locally · No Trackyo server or API</Text>
+          </View>
+          <Text style={styles.insightsLocalTag}>ON DEVICE</Text>
+        </View>
+        <View style={styles.monthStepper}>
+          <Pressable onPress={() => setReportMonth(getPreviousMonth(reportMonth))}><Text style={styles.stepperText}>‹ Previous</Text></Pressable>
+          <Text style={styles.title}>{monthLabel(reportMonth)}</Text>
+          <Pressable onPress={() => setReportMonth(addMonths(`${reportMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next ›</Text></Pressable>
+        </View>
+        <View style={styles.summaryRow}>
+          <Summary label="Total income" amount={monthlyReport.income} />
+          <Summary label="Total expenses" amount={monthlyReport.expenses} />
+          <Summary label="Net savings" amount={monthlyReport.netSavings} />
+        </View>
+        <View style={styles.reportSection}>
+          <Text style={styles.title}>Top spending categories</Text>
+          {monthlyReport.topCategories.length
+            ? monthlyReport.topCategories.map((item) => (
+              <View key={item.category} style={styles.reportLine}>
+                <Text style={styles.muted}>{item.category} · {Math.round(item.sharePercent)}%</Text>
+                <Text style={styles.amount}>{formatInr(item.amount)}</Text>
+              </View>
+            ))
+            : <Text style={styles.muted}>No expenses recorded for this month.</Text>}
+        </View>
+        <View style={styles.reportSection}>
+          <Text style={styles.title}>Budget vs. actual</Text>
+          {monthlyReport.budgets.length
+            ? monthlyReport.budgets.map((item) => (
+              <View key={`${item.category}-${item.limit}`} style={styles.reportBudget}>
+                <View style={styles.reportLine}>
+                  <Text style={styles.muted}>{item.category}</Text>
+                  <Text style={[styles.amount, item.actual > item.limit ? styles.alertText : null]}>{formatInr(item.actual)} / {formatInr(item.limit)}</Text>
+                </View>
+                <View style={styles.progressTrack}>
+                  <View style={[styles.progressFill, { width: `${Math.min(100, item.actual / item.limit * 100)}%`, backgroundColor: item.actual > item.limit ? colors.expense : colors.green }]} />
+                </View>
+              </View>
+            ))
+            : <Text style={styles.muted}>No budget caps set for {monthLabel(reportMonth)}.</Text>}
+        </View>
+        <View style={styles.reportSection}>
+          <Text style={styles.title}>Savings goals · current progress</Text>
+          {monthlyReport.savingsGoals.length
+            ? monthlyReport.savingsGoals.map((goal) => (
+              <View key={goal.title} style={styles.reportBudget}>
+                <View style={styles.reportLine}>
+                  <Text style={styles.muted}>{goal.title} · {Math.round(goal.progressPercent)}%</Text>
+                  <Text style={styles.amount}>{formatInr(goal.savedAmount)} / {formatInr(goal.targetAmount)}</Text>
+                </View>
+                <View style={styles.progressTrack}>
+                  <View style={[styles.progressFill, { width: `${goal.progressPercent}%` }]} />
+                </View>
+              </View>
+            ))
+            : <Text style={styles.muted}>Create a savings goal in Accounts to include its progress.</Text>}
+        </View>
+        <Text style={styles.label}>RECIPIENT EMAIL (OPTIONAL)</Text>
+        <View style={styles.row}>
+          <TextInput
+            accessibilityLabel="Monthly report recipient email"
+            value={data.settings.monthlyReportEmail}
+            onChangeText={(value) => {
+              updateData((current) => ({
+                ...current,
+                settings: { ...current.settings, monthlyReportEmail: value },
+              }));
+              setReportNotice('');
+            }}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="name@example.com"
+            style={[styles.input, styles.half]}
+          />
+          <Action label="Save email" onPress={saveReportEmail} />
+        </View>
+        {Platform.OS !== 'web' ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ checked: reportAttachCsv }}
+            onPress={() => setReportAttachCsv(!reportAttachCsv)}
+            style={styles.reportAttachmentToggle}
+          >
+            <View style={[styles.checkbox, reportAttachCsv && styles.checkboxChecked]}>
+              {reportAttachCsv ? <MaterialCommunityIcons name="check" size={14} color={colors.surface} /> : null}
+            </View>
+            <Text style={styles.muted}>Attach a CSV copy to the email</Text>
+          </Pressable>
+        ) : (
+          <Text style={styles.muted}>Sending on web downloads the CSV separately; mailto cannot attach files.</Text>
+        )}
+        <Action label="Send Monthly Report" onPress={() => { void sendMonthlyReport(); }} />
+        {data.settings.monthlyReportSentMonth === reportMonth
+          ? <Text style={styles.reportSentLabel}>Marked sent on this device</Text>
+          : <Action label="Mark this month as sent" onPress={markMonthlyReportSent} />}
+        {reportNotice ? (
+          <Text accessibilityRole="alert" style={[styles.muted, reportNotice.startsWith('Enter ') || reportNotice.startsWith('Could not') ? styles.alertText : styles.reportSentLabel]}>
+            {reportNotice}
+          </Text>
+        ) : null}
+        <Text style={styles.insightFootnote}>The summary is generated from encrypted local transactions, budgets, and goals. Trackyo never sends the email or report data.</Text>
+      </View>
       <View style={styles.insightsCard}>
         <View style={styles.insightsHeader}>
           <View style={styles.insightsHeaderIcon}><MaterialCommunityIcons name="lightbulb-on-outline" size={19} color={colors.green} /></View>
@@ -1460,6 +1686,14 @@ function createFinanceStyles(colors: ThemePalette) {
   pageTitle: { color: INK, fontSize: 25, fontWeight: '800', letterSpacing: -0.5 },
   pageSubtitle: { color: MUTED, fontSize: 13, lineHeight: 20, marginTop: 5 },
   card: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, padding: 18, gap: 14, shadowColor: GREEN, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
+  monthlyReportCard: { borderTopWidth: 3, borderTopColor: GREEN_STRONG },
+  reportSection: { gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: DIVIDER },
+  reportLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  reportBudget: { gap: 2 },
+  reportAttachmentToggle: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 40, paddingHorizontal: 4 },
+  checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, borderColor: BORDER, alignItems: 'center', justifyContent: 'center' },
+  checkboxChecked: { backgroundColor: GREEN_STRONG, borderColor: GREEN_STRONG },
+  reportSentLabel: { color: colors.income, fontSize: 11, fontWeight: '800', textAlign: 'center' },
   insightsCard: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, borderTopWidth: 3, borderTopColor: GREEN_STRONG, padding: 16, gap: 11 },
   insightsHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 2 },
   insightsHeaderIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: GREEN_SOFT, alignItems: 'center', justifyContent: 'center' },

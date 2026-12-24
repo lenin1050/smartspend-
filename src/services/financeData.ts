@@ -54,6 +54,9 @@ export function createEmptyAppData(): AppData {
       passcodeSalt: '',
       passcodeHash: '',
       themeMode: 'light',
+      monthlyReportEmail: '',
+      monthlyReportSentMonth: '',
+      monthlyReportReminderDismissedMonth: '',
     },
   };
 }
@@ -257,6 +260,13 @@ export function normalizeAppData(value: unknown): AppData {
     passcodeSalt: nonEmpty(rawSettings.passcodeSalt),
     passcodeHash: nonEmpty(rawSettings.passcodeHash),
     themeMode,
+    monthlyReportEmail: typeof rawSettings.monthlyReportEmail === 'string' ? rawSettings.monthlyReportEmail.trim() : '',
+    monthlyReportSentMonth: typeof rawSettings.monthlyReportSentMonth === 'string' && /^\d{4}-\d{2}$/.test(rawSettings.monthlyReportSentMonth)
+      ? rawSettings.monthlyReportSentMonth
+      : '',
+    monthlyReportReminderDismissedMonth: typeof rawSettings.monthlyReportReminderDismissedMonth === 'string' && /^\d{4}-\d{2}$/.test(rawSettings.monthlyReportReminderDismissedMonth)
+      ? rawSettings.monthlyReportReminderDismissedMonth
+      : '',
   };
 
   return {
