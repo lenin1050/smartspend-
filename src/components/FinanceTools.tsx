@@ -82,9 +82,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function FinanceTools({
   screen,
   onNavigate,
+  onLoadDemo,
+  onClearAll,
 }: {
   screen: FinanceToolScreen;
   onNavigate: (target: FinanceToolTarget) => void;
+  onLoadDemo: () => void;
+  onClearAll: () => void;
 }): React.JSX.Element {
   const { mode, colors, setMode } = useTheme();
   const styles = useFinanceStyles(colors);
@@ -98,6 +102,9 @@ export function FinanceTools({
   const [institution, setInstitution] = useState('');
   const [accountHint, setAccountHint] = useState('');
   const [editingAccountId, setEditingAccountId] = useState('');
+  const [showAccountForm, setShowAccountForm] = useState(false);
+  const [showAccountTransfer, setShowAccountTransfer] = useState(false);
+  const [showSavingsGoals, setShowSavingsGoals] = useState(false);
   const [fromAccountSelection, setFromAccountSelection] = useState('');
   const [toAccountId, setToAccountId] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
@@ -113,6 +120,8 @@ export function FinanceTools({
   const [reportMonth, setReportMonth] = useState(getPreviousMonth(MONTH));
   const [reportAttachCsv, setReportAttachCsv] = useState(false);
   const [reportNotice, setReportNotice] = useState('');
+  const [showMonthlyReport, setShowMonthlyReport] = useState(false);
+  const [showSmartInsights, setShowSmartInsights] = useState(false);
   const [statsType, setStatsType] = useState<'Income' | 'Expense'>('Expense');
   const [statsCategory, setStatsCategory] = useState('');
   const [search, setSearch] = useState('');
@@ -120,12 +129,14 @@ export function FinanceTools({
   const [accountFilter, setAccountFilter] = useState('All');
   const [transactionTypeFilter, setTransactionTypeFilter] = useState<'All' | TransactionType>('All');
   const [transactionDateRange, setTransactionDateRange] = useState<'Today' | 'This Week' | 'This Month' | 'All'>('All');
+  const [showTransactionFilters, setShowTransactionFilters] = useState(false);
   const [showQuickEntry, setShowQuickEntry] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickAmount, setQuickAmount] = useState('');
   const [quickType, setQuickType] = useState<TransactionType>('Debit');
   const [quickTags, setQuickTags] = useState<string[]>([]);
   const [quickTagDraft, setQuickTagDraft] = useState('');
+  const [showQuickTags, setShowQuickTags] = useState(false);
   const [quickSplitEnabled, setQuickSplitEnabled] = useState(false);
   const [quickSplits, setQuickSplits] = useState<{ id: string; category: string; amount: string }[]>([]);
   const [quickCategory, setQuickCategory] = useState<string>(CATEGORIES[0]);
@@ -221,10 +232,12 @@ export function FinanceTools({
     setInstitution('');
     setAccountHint('');
     setEditingAccountId('');
+    setShowAccountForm(false);
     setNotice(editingAccountId ? 'Account updated.' : 'Account added.');
   }
 
   function editAccount(account: Account): void {
+    setShowAccountForm(true);
     setEditingAccountId(account.id);
     setAccountName(account.name);
     setAccountGroup(account.group);
@@ -377,6 +390,7 @@ export function FinanceTools({
     setQuickAmount('');
     setQuickTags([]);
     setQuickTagDraft('');
+    setShowQuickTags(false);
     setQuickSplitEnabled(false);
     setQuickSplits([]);
     setShowQuickEntry(false);
@@ -394,6 +408,7 @@ export function FinanceTools({
     setQuickAmount('');
     setQuickTags([]);
     setQuickTagDraft('');
+    setShowQuickTags(false);
     setQuickSplitEnabled(false);
     setQuickSplits([]);
     setShowQuickEntry(false);
@@ -726,6 +741,11 @@ export function FinanceTools({
       <>
         {renderLocalStorageCard(true)}
         <View style={styles.card}>
+          <Heading title="Review mode" subtitle="Load sample activity or clear this device’s local finance data." />
+          <Action label="Load Demo Data (Review Mode)" onPress={onLoadDemo} />
+          <Action label="Clear All" onPress={onClearAll} danger />
+        </View>
+        <View style={styles.card}>
           {destinations.map((destination) => (
             <Pressable key={destination.key} onPress={() => onNavigate(destination.key)} style={styles.destinationRow}>
               <View style={styles.iconBox}><MaterialCommunityIcons name={destination.icon} size={21} color={colors.green} /></View>
@@ -742,27 +762,31 @@ export function FinanceTools({
     const spendableAccounts = data.accounts.filter((account) => account.group !== 'Cards');
     return (
       <>
-        <View style={styles.summaryRow}>
-          <Summary label="Assets" amount={netWorth.assets} />
-          <Summary label="Liabilities" amount={netWorth.liabilities} />
-          <Summary label="Net worth" amount={netWorth.netWorth} />
-        </View>
         <View style={styles.card}>
-          <Heading title={editingAccountId ? 'Edit account' : 'Add account'} subtitle="Keep cash, bank, cards, and wallet balances in one place." />
-          <TextInput value={accountName} onChangeText={setAccountName} placeholder="Account name" style={styles.input} />
-          <Chips values={GROUPS} selected={accountGroup} onSelect={setAccountGroup} />
-          <View style={styles.row}>
-            <TextInput value={accountGroup === 'Cards' ? cardPayable : accountBalance} onChangeText={accountGroup === 'Cards' ? setCardPayable : setAccountBalance} keyboardType="decimal-pad" placeholder={accountGroup === 'Cards' ? 'Outstanding balance (₹)' : 'Current balance (₹)'} style={[styles.input, styles.half]} />
-            {accountGroup === 'Cards' ? <TextInput value={creditLimit} onChangeText={setCreditLimit} keyboardType="decimal-pad" placeholder="Credit limit (₹)" style={[styles.input, styles.half]} /> : null}
+          <View style={styles.headingRow}>
+            <Heading title="Your accounts" subtitle="Select an account to edit or make it the default." />
           </View>
-          <View style={styles.row}>
-            <TextInput value={institution} onChangeText={setInstitution} placeholder="Bank / provider (optional)" style={[styles.input, styles.half]} />
-            <TextInput value={accountHint} onChangeText={setAccountHint} placeholder="Last digits (optional)" keyboardType="number-pad" style={[styles.input, styles.half]} />
-          </View>
-          <Action label={editingAccountId ? 'Save account' : 'Add account'} onPress={addOrEditAccount} />
-        </View>
-        <View style={styles.card}>
-          <Heading title="Your accounts" subtitle="Select an account to edit or make it the default." />
+          <DisclosureToggle
+            title={editingAccountId ? 'Edit account' : 'Add an account'}
+            subtitle="Create or update a cash, bank, card, or wallet account."
+            expanded={showAccountForm}
+            onPress={() => setShowAccountForm(!showAccountForm)}
+          />
+          {showAccountForm ? (
+            <>
+              <TextInput value={accountName} onChangeText={setAccountName} placeholder="Account name" style={styles.input} />
+              <Chips values={GROUPS} selected={accountGroup} onSelect={setAccountGroup} />
+              <View style={styles.row}>
+                <TextInput value={accountGroup === 'Cards' ? cardPayable : accountBalance} onChangeText={accountGroup === 'Cards' ? setCardPayable : setAccountBalance} keyboardType="decimal-pad" placeholder={accountGroup === 'Cards' ? 'Outstanding balance (₹)' : 'Current balance (₹)'} style={[styles.input, styles.half]} />
+                {accountGroup === 'Cards' ? <TextInput value={creditLimit} onChangeText={setCreditLimit} keyboardType="decimal-pad" placeholder="Credit limit (₹)" style={[styles.input, styles.half]} /> : null}
+              </View>
+              <View style={styles.row}>
+                <TextInput value={institution} onChangeText={setInstitution} placeholder="Bank / provider (optional)" style={[styles.input, styles.half]} />
+                <TextInput value={accountHint} onChangeText={setAccountHint} placeholder="Last digits (optional)" keyboardType="number-pad" style={[styles.input, styles.half]} />
+              </View>
+              <Action label={editingAccountId ? 'Save account' : 'Add account'} onPress={addOrEditAccount} />
+            </>
+          ) : null}
           {data.accounts.map((account) => {
             const balance = getAccountBalance(account, data);
             return (
@@ -776,8 +800,20 @@ export function FinanceTools({
             );
           })}
         </View>
+        <View style={styles.summaryRow}>
+          <Summary label="Assets" amount={netWorth.assets} />
+          <Summary label="Liabilities" amount={netWorth.liabilities} />
+          <Summary label="Net worth" amount={netWorth.netWorth} />
+        </View>
         <View style={styles.card}>
-          <Heading title="Transfer money" subtitle="Move funds between your own accounts without counting it as income or spending." />
+          <DisclosureToggle
+            title="Self-transfer"
+            subtitle="Move money between your accounts without affecting income or expenses."
+            expanded={showAccountTransfer}
+            onPress={() => setShowAccountTransfer(!showAccountTransfer)}
+          />
+          {showAccountTransfer ? (
+            <>
           <Text style={styles.label}>FROM</Text>
           <Chips values={spendableAccounts.map((account) => account.id)} labels={spendableAccounts.map((account) => account.name)} selected={fromAccountId} onSelect={setFromAccountSelection} />
           <Text style={styles.label}>TO</Text>
@@ -792,12 +828,18 @@ export function FinanceTools({
             <Text key={transfer.id} style={styles.muted}>{data.accounts.find((account) => account.id === transfer.fromAccountId)?.name} → {data.accounts.find((account) => account.id === transfer.toAccountId)?.name} · {formatInr(transfer.amount)} · {transfer.date}</Text>
           ))}
           {!data.transfers.length ? <Text style={[styles.muted, styles.emptyState]}>No transfers recorded yet.</Text> : null}
+            </>
+          ) : null}
         </View>
         <View style={styles.card}>
-          <Heading
+          <DisclosureToggle
             title="Savings goals"
             subtitle="Track progress locally. Contributions do not change account balances, monthly income, expenses, or budgets."
+            expanded={showSavingsGoals}
+            onPress={() => setShowSavingsGoals(!showSavingsGoals)}
           />
+          {showSavingsGoals ? (
+            <>
           <Chips
             values={['Emergency Fund', 'Travel']}
             selected={goalTitle}
@@ -870,6 +912,8 @@ export function FinanceTools({
           }) : (
             <Text style={[styles.muted, styles.emptyState]}>No savings goals yet. Create one above to track progress toward a target.</Text>
           )}
+            </>
+          ) : null}
         </View>
       </>
     );
@@ -885,6 +929,10 @@ export function FinanceTools({
       || accountFilter !== 'All'
       || transactionTypeFilter !== 'All'
       || transactionDateRange !== 'All';
+    const activeAdvancedFilters = Number(categoryFilter !== 'All')
+      + Number(accountFilter !== 'All')
+      + Number(transactionTypeFilter !== 'All')
+      + Number(transactionDateRange !== 'All');
     const filtered = data.transactions.filter((transaction) => {
       const query = search.trim().toLowerCase();
       const accountName = data.accounts.find((account) => account.id === transaction.accountId)?.name ?? '';
@@ -951,7 +999,7 @@ export function FinanceTools({
                 <>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityState={{ selected: quickSplitEnabled }}
+                    accessibilityState={{ expanded: quickSplitEnabled }}
                     onPress={() => {
                       if (quickSplitEnabled) {
                         setQuickSplitEnabled(false);
@@ -1008,13 +1056,27 @@ export function FinanceTools({
                 </>
               ) : null}
               <Chips values={data.accounts.map((account) => account.id)} labels={data.accounts.map((account) => account.name)} selected={quickAccount} onSelect={setQuickAccountSelection} />
-              {data.customTags.length ? <TagSelection tags={data.customTags} selected={quickTags} onToggle={(tag) => setQuickTags(quickTags.includes(tag) ? quickTags.filter((item) => item !== tag) : [...quickTags, tag])} /> : null}
-              <TextInput
-                value={quickTagDraft}
-                onChangeText={setQuickTagDraft}
-                placeholder="Optional tags: trip, shared"
-                style={styles.input}
-              />
+              {quickTags.length ? <Text style={styles.muted}>Tags: {quickTags.map((tag) => `#${tag}`).join(' ')}</Text> : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: showQuickTags }}
+                onPress={() => setShowQuickTags(!showQuickTags)}
+                style={styles.secondaryToggle}
+              >
+                <Text style={styles.resetFiltersText}>{showQuickTags ? 'Hide tags' : 'Add tags (optional)'}</Text>
+                <MaterialCommunityIcons name={showQuickTags ? 'chevron-up' : 'chevron-down'} size={17} color={colors.redInk} />
+              </Pressable>
+              {showQuickTags ? (
+                <>
+                  {data.customTags.length ? <TagSelection tags={data.customTags} selected={quickTags} onToggle={(tag) => setQuickTags(quickTags.includes(tag) ? quickTags.filter((item) => item !== tag) : [...quickTags, tag])} /> : null}
+                  <TextInput
+                    value={quickTagDraft}
+                    onChangeText={setQuickTagDraft}
+                    placeholder="Optional tags: trip, shared"
+                    style={styles.input}
+                  />
+                </>
+              ) : null}
               <Action label={`Add ${quickType === 'Debit' ? 'expense' : 'income'}`} onPress={createQuickTransaction} />
             </View>
           ) : null}
@@ -1033,15 +1095,31 @@ export function FinanceTools({
             </View>
           ) : null}
           <TextInput value={search} onChangeText={setSearch} placeholder="Search merchant, description, category, or account" style={styles.input} />
-          <Text style={styles.label}>DATE RANGE</Text>
-          <Chips values={['Today', 'This Week', 'This Month', 'All']} selected={transactionDateRange} onSelect={setTransactionDateRange} />
-          <Text style={styles.label}>TYPE</Text>
-          <Chips values={['All', 'Debit', 'Credit']} labels={['All types', 'Expense', 'Income']} selected={transactionTypeFilter} onSelect={setTransactionTypeFilter} />
-          <Text style={styles.label}>CATEGORY</Text>
-          <Chips values={['All', ...allCategories]} selected={categoryFilter} onSelect={setCategoryFilter} />
-          <Text style={styles.label}>ACCOUNT</Text>
-          <Chips values={['All', ...data.accounts.map((account) => account.id)]} labels={['All accounts', ...data.accounts.map((account) => account.name)]} selected={accountFilter} onSelect={setAccountFilter} />
-          {filterActive ? <Pressable onPress={resetTransactionFilters} style={styles.resetFilters}><MaterialCommunityIcons name="filter-remove-outline" size={16} color={colors.green} /><Text style={styles.resetFiltersText}>Reset filters</Text></Pressable> : null}
+          <View style={styles.filterControls}>
+            <DisclosureToggle
+              title={activeAdvancedFilters ? `Filters · ${activeAdvancedFilters} active` : 'Filters'}
+              expanded={showTransactionFilters}
+              onPress={() => setShowTransactionFilters(!showTransactionFilters)}
+            />
+            {filterActive ? (
+              <Pressable onPress={resetTransactionFilters} style={styles.resetFilters}>
+                <MaterialCommunityIcons name="filter-remove-outline" size={16} color={colors.redInk} />
+                <Text style={styles.resetFiltersText}>Reset</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {showTransactionFilters ? (
+            <View style={styles.filterPanel}>
+              <Text style={styles.label}>DATE RANGE</Text>
+              <Chips values={['Today', 'This Week', 'This Month', 'All']} selected={transactionDateRange} onSelect={setTransactionDateRange} />
+              <Text style={styles.label}>TYPE</Text>
+              <Chips values={['All', 'Debit', 'Credit']} labels={['All types', 'Expense', 'Income']} selected={transactionTypeFilter} onSelect={setTransactionTypeFilter} />
+              <Text style={styles.label}>CATEGORY</Text>
+              <Chips values={['All', ...allCategories]} selected={categoryFilter} onSelect={setCategoryFilter} />
+              <Text style={styles.label}>ACCOUNT</Text>
+              <Chips values={['All', ...data.accounts.map((account) => account.id)]} labels={['All accounts', ...data.accounts.map((account) => account.name)]} selected={accountFilter} onSelect={setAccountFilter} />
+            </View>
+          ) : null}
           <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous</Text></Pressable><Text style={styles.title}>{monthLabel(selectedMonth)}</Text><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next ›</Text></Pressable></View>
           {viewMode === 'Daily' ? (
             <>
@@ -1187,6 +1265,8 @@ export function FinanceTools({
   function renderStats(): React.JSX.Element {
     const insights = getSmartFinancialInsights(data.transactions, data.budgets);
     const type: TransactionType = statsType === 'Income' ? 'Credit' : 'Debit';
+    const monthIncome = monthTransactions.filter((transaction) => transaction.type === 'Credit').reduce((sum, item) => sum + item.amount, 0);
+    const monthExpenses = monthTransactions.filter((transaction) => transaction.type === 'Debit').reduce((sum, item) => sum + item.amount, 0);
     const totals = new Map<string, number>();
     for (const transaction of monthTransactions.filter((item) => item.type === type)) {
       totals.set(transaction.category, (totals.get(transaction.category) ?? 0) + transaction.amount);
@@ -1238,176 +1318,17 @@ export function FinanceTools({
           : 'Log expenses to see how your category mix changes month to month.';
     return (
       <>
-      <View style={[styles.card, styles.monthlyReportCard]}>
-        <View style={styles.insightsHeader}>
-          <View style={styles.insightsHeaderIcon}><MaterialCommunityIcons name="email-outline" size={19} color={colors.green} /></View>
-          <View style={styles.grow}>
-            <Text style={styles.sectionTitle}>Monthly Email Report</Text>
-            <Text style={styles.muted}>Preview and compose locally · No Trackyo server or API</Text>
-          </View>
-          <Text style={styles.insightsLocalTag}>ON DEVICE</Text>
-        </View>
+      <View style={styles.card}>
         <View style={styles.monthStepper}>
-          <Pressable onPress={() => setReportMonth(getPreviousMonth(reportMonth))}><Text style={styles.stepperText}>‹ Previous</Text></Pressable>
-          <Text style={styles.title}>{monthLabel(reportMonth)}</Text>
-          <Pressable onPress={() => setReportMonth(addMonths(`${reportMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next ›</Text></Pressable>
+          <Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous</Text></Pressable>
+          <Text style={styles.title}>{monthLabel(selectedMonth)}</Text>
+          <Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next ›</Text></Pressable>
         </View>
         <View style={styles.summaryRow}>
-          <Summary label="Total income" amount={monthlyReport.income} />
-          <Summary label="Total expenses" amount={monthlyReport.expenses} />
-          <Summary label="Net savings" amount={monthlyReport.netSavings} />
+          <Summary label="Income" amount={monthIncome} />
+          <Summary label="Expenses" amount={monthExpenses} />
+          <Summary label="Net savings" amount={monthIncome - monthExpenses} />
         </View>
-        <View style={styles.reportSection}>
-          <Text style={styles.title}>Top spending categories</Text>
-          {monthlyReport.topCategories.length
-            ? monthlyReport.topCategories.map((item) => (
-              <View key={item.category} style={styles.reportLine}>
-                <Text style={styles.muted}>{item.category} · {Math.round(item.sharePercent)}%</Text>
-                <Text style={styles.amount}>{formatInr(item.amount)}</Text>
-              </View>
-            ))
-            : <Text style={styles.muted}>No expenses recorded for this month.</Text>}
-        </View>
-        <View style={styles.reportSection}>
-          <Text style={styles.title}>Budget vs. actual</Text>
-          {monthlyReport.budgets.length
-            ? monthlyReport.budgets.map((item) => (
-              <View key={`${item.category}-${item.limit}`} style={styles.reportBudget}>
-                <View style={styles.reportLine}>
-                  <Text style={styles.muted}>{item.category}</Text>
-                  <Text style={[styles.amount, item.actual > item.limit ? styles.alertText : null]}>{formatInr(item.actual)} / {formatInr(item.limit)}</Text>
-                </View>
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${Math.min(100, item.actual / item.limit * 100)}%`, backgroundColor: item.actual > item.limit ? colors.expense : colors.green }]} />
-                </View>
-              </View>
-            ))
-            : <Text style={styles.muted}>No budget caps set for {monthLabel(reportMonth)}.</Text>}
-        </View>
-        <View style={styles.reportSection}>
-          <Text style={styles.title}>Savings goals · current progress</Text>
-          {monthlyReport.savingsGoals.length
-            ? monthlyReport.savingsGoals.map((goal) => (
-              <View key={goal.title} style={styles.reportBudget}>
-                <View style={styles.reportLine}>
-                  <Text style={styles.muted}>{goal.title} · {Math.round(goal.progressPercent)}%</Text>
-                  <Text style={styles.amount}>{formatInr(goal.savedAmount)} / {formatInr(goal.targetAmount)}</Text>
-                </View>
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${goal.progressPercent}%` }]} />
-                </View>
-              </View>
-            ))
-            : <Text style={styles.muted}>Create a savings goal in Accounts to include its progress.</Text>}
-        </View>
-        <Text style={styles.label}>RECIPIENT EMAIL (OPTIONAL)</Text>
-        <View style={styles.row}>
-          <TextInput
-            accessibilityLabel="Monthly report recipient email"
-            value={data.settings.monthlyReportEmail}
-            onChangeText={(value) => {
-              updateData((current) => ({
-                ...current,
-                settings: { ...current.settings, monthlyReportEmail: value },
-              }));
-              setReportNotice('');
-            }}
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder="name@example.com"
-            style={[styles.input, styles.half]}
-          />
-          <Action label="Save email" onPress={saveReportEmail} />
-        </View>
-        {Platform.OS !== 'web' ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ checked: reportAttachCsv }}
-            onPress={() => setReportAttachCsv(!reportAttachCsv)}
-            style={styles.reportAttachmentToggle}
-          >
-            <View style={[styles.checkbox, reportAttachCsv && styles.checkboxChecked]}>
-              {reportAttachCsv ? <MaterialCommunityIcons name="check" size={14} color={colors.surface} /> : null}
-            </View>
-            <Text style={styles.muted}>Attach a CSV copy to the email</Text>
-          </Pressable>
-        ) : (
-          <Text style={styles.muted}>Sending on web downloads the CSV separately; mailto cannot attach files.</Text>
-        )}
-        <Action label="Send Monthly Report" onPress={() => { void sendMonthlyReport(); }} />
-        {data.settings.monthlyReportSentMonth === reportMonth
-          ? <Text style={styles.reportSentLabel}>Marked sent on this device</Text>
-          : <Action label="Mark this month as sent" onPress={markMonthlyReportSent} />}
-        {reportNotice ? (
-          <Text accessibilityRole="alert" style={[styles.muted, reportNotice.startsWith('Enter ') || reportNotice.startsWith('Could not') ? styles.alertText : styles.reportSentLabel]}>
-            {reportNotice}
-          </Text>
-        ) : null}
-        <Text style={styles.insightFootnote}>The summary is generated from encrypted local transactions, budgets, and goals. Trackyo never sends the email or report data.</Text>
-      </View>
-      <View style={styles.insightsCard}>
-        <View style={styles.insightsHeader}>
-          <View style={styles.insightsHeaderIcon}><MaterialCommunityIcons name="lightbulb-on-outline" size={19} color={colors.green} /></View>
-          <View style={styles.grow}>
-            <Text style={styles.sectionTitle}>Smart insights</Text>
-            <Text style={styles.muted}>Local analysis · {monthLabel(insights.currentMonth)}</Text>
-          </View>
-          <Text style={styles.insightsLocalTag}>ON DEVICE</Text>
-        </View>
-        <View style={styles.insightRow}>
-          <View style={styles.insightIcon}><MaterialCommunityIcons name="wallet-outline" size={17} color={colors.green} /></View>
-          <View style={styles.insightCopy}>
-            <Text style={styles.insightLabel}>Daily safe to spend</Text>
-            <Text style={insights.dailySafeToSpend === null ? styles.insightValueMuted : styles.insightValue}>
-              {insights.dailySafeToSpend === null ? 'Set a monthly cap' : formatInr(insights.dailySafeToSpend)}
-            </Text>
-            <Text style={styles.insightDetail}>
-              {insights.dailySafeToSpend === null
-                ? 'Add a monthly or category budget to see a daily allowance.'
-                : `${insights.budgetScope === 'categories' ? 'Across category caps, ' : ''}${formatInr(insights.remainingBudget ?? 0)} remaining across ${insights.daysRemaining} day${insights.daysRemaining === 1 ? '' : 's'}, including today.`}
-            </Text>
-          </View>
-        </View>
-        <View style={styles.insightRow}>
-          <View style={styles.insightIcon}><MaterialCommunityIcons name="speedometer" size={17} color={paceColor} /></View>
-          <View style={styles.insightCopy}>
-            <Text style={styles.insightLabel}>Spending pace</Text>
-            <Text style={[styles.insightValue, { color: paceColor }]}>{paceCopy}</Text>
-            <Text style={styles.insightDetail}>
-              {insights.monthlyBudget === null
-                ? 'Set a monthly cap to compare spend with the progress of the month.'
-                : insights.spendingPace === 'no-spend'
-                  ? `Pace appears after an expense in ${insights.budgetScope === 'categories' ? 'a budgeted category' : 'this month'}.`
-                  : `${formatInr(insights.budgetedSpend)} of ${formatInr(insights.monthlyBudget)} used · ${Math.round(insights.budgetSpendPercent ?? 0)}% of budget vs ${Math.round(insights.monthProgressPercent)}% of month.`}
-            </Text>
-          </View>
-        </View>
-        <View style={styles.insightRow}>
-          <View style={styles.insightIcon}><MaterialCommunityIcons name="chart-timeline-variant" size={17} color={colors.green} /></View>
-          <View style={styles.insightCopy}>
-            <Text style={styles.insightLabel}>Top category vs last month</Text>
-            <Text style={styles.insightValue}>{categoryChangeCopy}</Text>
-            <Text style={styles.insightDetail}>{categoryChangeDetail}</Text>
-          </View>
-        </View>
-        {insights.monthlyBudget === null || !insights.budgetedExpenseCount ? (
-          <View style={styles.insightGuidance}>
-            <MaterialCommunityIcons name="information-outline" size={16} color={colors.blueInk} />
-            <Text style={styles.insightGuidanceText}>
-              {insights.monthlyBudget === null
-                ? 'Add a budget cap and track expenses to unlock a personalized daily allowance and pace.'
-                : `Track an expense${insights.budgetScope === 'categories' ? ' in a budgeted category' : ''} to compare your spending pace with the month so far.`}
-            </Text>
-            <Pressable onPress={() => onNavigate(insights.monthlyBudget === null ? 'budgets' : 'transactions')} style={styles.insightAction}>
-              <Text style={styles.insightActionText}>{insights.monthlyBudget === null ? 'Set budget' : 'Add expense'}</Text>
-            </Pressable>
-          </View>
-        ) : null}
-        <Text style={styles.insightFootnote}>Calculated on this device from your saved transactions and budget caps.</Text>
-      </View>
-      <View style={styles.card}>
-        <Heading title="Monthly stats" subtitle={monthLabel(selectedMonth)} />
         <View style={styles.segmentRow}>{(['Expense', 'Income'] as const).map((item) => <Pressable key={item} onPress={() => setStatsType(item)} style={[styles.segment, statsType === item && styles.segmentActive]}><Text style={[styles.segmentText, statsType === item && styles.segmentTextActive]}>{item}</Text></Pressable>)}</View>
         <View style={styles.chartWrap}>
           <Svg width={190} height={190} viewBox="0 0 140 140">
@@ -1428,7 +1349,178 @@ export function FinanceTools({
             {monthTransactions.filter((transaction) => transaction.category === statsCategory && transaction.type === type).map((transaction) => <TransactionLine key={transaction.id} transaction={transaction} data={data} onFlag={toggleTransactionFlag} />)}
           </View>
         ) : null}
-        <View style={styles.monthStepper}><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, -1).slice(0, 7))}><Text style={styles.stepperText}>‹ Previous month</Text></Pressable><Pressable onPress={() => setSelectedMonth(addMonths(`${selectedMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next month ›</Text></Pressable></View>
+      </View>
+      <View style={[styles.card, styles.monthlyReportCard]}>
+        <DisclosureToggle
+          title="Monthly Email Report"
+          subtitle="Preview and compose locally · No Trackyo server or API"
+          expanded={showMonthlyReport}
+          onPress={() => setShowMonthlyReport(!showMonthlyReport)}
+        />
+        {showMonthlyReport ? (
+          <View style={styles.disclosureContent}>
+            <View style={styles.monthStepper}>
+              <Pressable onPress={() => setReportMonth(getPreviousMonth(reportMonth))}><Text style={styles.stepperText}>‹ Previous</Text></Pressable>
+              <Text style={styles.title}>{monthLabel(reportMonth)}</Text>
+              <Pressable onPress={() => setReportMonth(addMonths(`${reportMonth}-01`, 1).slice(0, 7))}><Text style={styles.stepperText}>Next ›</Text></Pressable>
+            </View>
+            <View style={styles.summaryRow}>
+              <Summary label="Total income" amount={monthlyReport.income} />
+              <Summary label="Total expenses" amount={monthlyReport.expenses} />
+              <Summary label="Net savings" amount={monthlyReport.netSavings} />
+            </View>
+            <View style={styles.reportSection}>
+              <Text style={styles.title}>Top spending categories</Text>
+              {monthlyReport.topCategories.length
+                ? monthlyReport.topCategories.map((item) => (
+                  <View key={item.category} style={styles.reportLine}>
+                    <Text style={styles.muted}>{item.category} · {Math.round(item.sharePercent)}%</Text>
+                    <Text style={styles.amount}>{formatInr(item.amount)}</Text>
+                  </View>
+                ))
+                : <Text style={styles.muted}>No expenses recorded for this month.</Text>}
+            </View>
+            <View style={styles.reportSection}>
+              <Text style={styles.title}>Budget vs. actual</Text>
+              {monthlyReport.budgets.length
+                ? monthlyReport.budgets.map((item) => (
+                  <View key={`${item.category}-${item.limit}`} style={styles.reportBudget}>
+                    <View style={styles.reportLine}>
+                      <Text style={styles.muted}>{item.category}</Text>
+                      <Text style={[styles.amount, item.actual > item.limit ? styles.alertText : null]}>{formatInr(item.actual)} / {formatInr(item.limit)}</Text>
+                    </View>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${Math.min(100, item.actual / item.limit * 100)}%`, backgroundColor: item.actual > item.limit ? colors.expense : colors.green }]} />
+                    </View>
+                  </View>
+                ))
+                : <Text style={styles.muted}>No budget caps set for {monthLabel(reportMonth)}.</Text>}
+            </View>
+            <View style={styles.reportSection}>
+              <Text style={styles.title}>Savings goals · current progress</Text>
+              {monthlyReport.savingsGoals.length
+                ? monthlyReport.savingsGoals.map((goal) => (
+                  <View key={goal.title} style={styles.reportBudget}>
+                    <View style={styles.reportLine}>
+                      <Text style={styles.muted}>{goal.title} · {Math.round(goal.progressPercent)}%</Text>
+                      <Text style={styles.amount}>{formatInr(goal.savedAmount)} / {formatInr(goal.targetAmount)}</Text>
+                    </View>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${goal.progressPercent}%` }]} />
+                    </View>
+                  </View>
+                ))
+                : <Text style={styles.muted}>Create a savings goal in Accounts to include its progress.</Text>}
+            </View>
+            <Text style={styles.label}>RECIPIENT EMAIL (OPTIONAL)</Text>
+            <View style={styles.row}>
+              <TextInput
+                accessibilityLabel="Monthly report recipient email"
+                value={data.settings.monthlyReportEmail}
+                onChangeText={(value) => {
+                  updateData((current) => ({
+                    ...current,
+                    settings: { ...current.settings, monthlyReportEmail: value },
+                  }));
+                  setReportNotice('');
+                }}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="name@example.com"
+                style={[styles.input, styles.half]}
+              />
+              <Action label="Save email" onPress={saveReportEmail} />
+            </View>
+            {Platform.OS !== 'web' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ checked: reportAttachCsv }}
+                onPress={() => setReportAttachCsv(!reportAttachCsv)}
+                style={styles.reportAttachmentToggle}
+              >
+                <View style={[styles.checkbox, reportAttachCsv && styles.checkboxChecked]}>
+                  {reportAttachCsv ? <MaterialCommunityIcons name="check" size={14} color={colors.surface} /> : null}
+                </View>
+                <Text style={styles.muted}>Attach a CSV copy to the email</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.muted}>Sending on web downloads the CSV separately; mailto cannot attach files.</Text>
+            )}
+            <Action label="Send Monthly Report" onPress={() => { void sendMonthlyReport(); }} />
+            {data.settings.monthlyReportSentMonth === reportMonth
+              ? <Text style={styles.reportSentLabel}>Marked sent on this device</Text>
+              : <Action label="Mark this month as sent" onPress={markMonthlyReportSent} />}
+            {reportNotice ? (
+              <Text accessibilityRole="alert" style={[styles.muted, reportNotice.startsWith('Enter ') || reportNotice.startsWith('Could not') ? styles.alertText : styles.reportSentLabel]}>
+                {reportNotice}
+              </Text>
+            ) : null}
+            <Text style={styles.insightFootnote}>The summary is generated from encrypted local transactions, budgets, and goals. Trackyo never sends the email or report data.</Text>
+          </View>
+        ) : null}
+      </View>
+      <View style={styles.insightsCard}>
+        <DisclosureToggle
+          title="Smart insights"
+          subtitle={`Local analysis · ${monthLabel(insights.currentMonth)}`}
+          expanded={showSmartInsights}
+          onPress={() => setShowSmartInsights(!showSmartInsights)}
+        />
+        {showSmartInsights ? (
+          <View style={styles.disclosureContent}>
+            <View style={styles.insightRow}>
+              <View style={styles.insightIcon}><MaterialCommunityIcons name="wallet-outline" size={17} color={colors.green} /></View>
+              <View style={styles.insightCopy}>
+                <Text style={styles.insightLabel}>Daily safe to spend</Text>
+                <Text style={insights.dailySafeToSpend === null ? styles.insightValueMuted : styles.insightValue}>
+                  {insights.dailySafeToSpend === null ? 'Set a monthly cap' : formatInr(insights.dailySafeToSpend)}
+                </Text>
+                <Text style={styles.insightDetail}>
+                  {insights.dailySafeToSpend === null
+                    ? 'Add a monthly or category budget to see a daily allowance.'
+                    : `${insights.budgetScope === 'categories' ? 'Across category caps, ' : ''}${formatInr(insights.remainingBudget ?? 0)} remaining across ${insights.daysRemaining} day${insights.daysRemaining === 1 ? '' : 's'}, including today.`}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.insightRow}>
+              <View style={styles.insightIcon}><MaterialCommunityIcons name="speedometer" size={17} color={paceColor} /></View>
+              <View style={styles.insightCopy}>
+                <Text style={styles.insightLabel}>Spending pace</Text>
+                <Text style={[styles.insightValue, { color: paceColor }]}>{paceCopy}</Text>
+                <Text style={styles.insightDetail}>
+                  {insights.monthlyBudget === null
+                    ? 'Set a monthly cap to compare spend with the progress of the month.'
+                    : insights.spendingPace === 'no-spend'
+                      ? `Pace appears after an expense in ${insights.budgetScope === 'categories' ? 'a budgeted category' : 'this month'}.`
+                      : `${formatInr(insights.budgetedSpend)} of ${formatInr(insights.monthlyBudget)} used · ${Math.round(insights.budgetSpendPercent ?? 0)}% of budget vs ${Math.round(insights.monthProgressPercent)}% of month.`}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.insightRow}>
+              <View style={styles.insightIcon}><MaterialCommunityIcons name="chart-timeline-variant" size={17} color={colors.green} /></View>
+              <View style={styles.insightCopy}>
+                <Text style={styles.insightLabel}>Top category vs last month</Text>
+                <Text style={styles.insightValue}>{categoryChangeCopy}</Text>
+                <Text style={styles.insightDetail}>{categoryChangeDetail}</Text>
+              </View>
+            </View>
+            {insights.monthlyBudget === null || !insights.budgetedExpenseCount ? (
+              <View style={styles.insightGuidance}>
+                <MaterialCommunityIcons name="information-outline" size={16} color={colors.blueInk} />
+                <Text style={styles.insightGuidanceText}>
+                  {insights.monthlyBudget === null
+                    ? 'Add a budget cap and track expenses to unlock a personalized daily allowance and pace.'
+                    : `Track an expense${insights.budgetScope === 'categories' ? ' in a budgeted category' : ''} to compare your spending pace with the month so far.`}
+                </Text>
+                <Pressable onPress={() => onNavigate(insights.monthlyBudget === null ? 'budgets' : 'transactions')} style={styles.insightAction}>
+                  <Text style={styles.insightActionText}>{insights.monthlyBudget === null ? 'Set budget' : 'Add expense'}</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            <Text style={styles.insightFootnote}>Calculated on this device from your saved transactions and budget caps.</Text>
+          </View>
+        ) : null}
       </View>
       </>
     );
@@ -1596,6 +1688,35 @@ function Heading({ title, subtitle }: { title: string; subtitle: string }): Reac
   return <View style={styles.heading}><Text style={styles.sectionTitle}>{title}</Text><Text style={styles.muted}>{subtitle}</Text></View>;
 }
 
+function DisclosureToggle({
+  title,
+  subtitle,
+  expanded,
+  onPress,
+}: {
+  title: string;
+  subtitle?: string;
+  expanded: boolean;
+  onPress: () => void;
+}): React.JSX.Element {
+  const { colors } = useTheme();
+  const styles = useFinanceStyles(colors);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      onPress={onPress}
+      style={styles.disclosureToggle}
+    >
+      <View style={styles.grow}>
+        <Text style={styles.sectionTitle}>{title}</Text>
+        {subtitle ? <Text style={styles.muted}>{subtitle}</Text> : null}
+      </View>
+      <MaterialCommunityIcons name={expanded ? 'chevron-up' : 'chevron-down'} size={21} color={colors.redInk} />
+    </Pressable>
+  );
+}
+
 function Action({ label, onPress, danger = false }: { label: string; onPress: () => void; danger?: boolean }): React.JSX.Element {
   const { colors } = useTheme();
   const styles = useFinanceStyles(colors);
@@ -1681,11 +1802,11 @@ function createFinanceStyles(colors: ThemePalette) {
   const INCOME = colors.income;
   const INCOME_SOFT = colors.incomeSoft;
   return StyleSheet.create({
-  page: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 40, gap: 18, width: '100%', maxWidth: 1050, alignSelf: 'center' },
+  page: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 40, gap: 20, width: '100%', maxWidth: 1050, alignSelf: 'center' },
   pageHeading: { marginBottom: 2 },
   pageTitle: { color: INK, fontSize: 25, fontWeight: '800', letterSpacing: -0.5 },
   pageSubtitle: { color: MUTED, fontSize: 13, lineHeight: 20, marginTop: 5 },
-  card: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, padding: 18, gap: 14, shadowColor: GREEN, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
+  card: { backgroundColor: SURFACE, borderRadius: 18, borderWidth: 1, borderColor: BORDER, padding: 16, gap: 12, shadowColor: GREEN, shadowOpacity: 0.035, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   monthlyReportCard: { borderTopWidth: 3, borderTopColor: GREEN_STRONG },
   reportSection: { gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: DIVIDER },
   reportLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
@@ -1714,6 +1835,11 @@ function createFinanceStyles(colors: ThemePalette) {
   duplicateWarningTitle: { color: WARNING, fontSize: 12, fontWeight: '900' },
   duplicateWarningText: { color: INK, fontSize: 11, lineHeight: 16 },
   duplicateActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  disclosureToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 4 },
+  disclosureContent: { gap: 12 },
+  filterControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  filterPanel: { gap: 10, padding: 12, backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, borderRadius: 12 },
+  secondaryToggle: { minHeight: 40, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, paddingHorizontal: 9, borderWidth: 1, borderColor: BORDER, borderRadius: 10, backgroundColor: SUBTLE_SURFACE },
   savingsGoalCard: { gap: 9, padding: 13, backgroundColor: SUBTLE_SURFACE, borderWidth: 1, borderColor: BORDER, borderRadius: 14 },
   savingsGoalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   savingsGoalPercent: { color: GREEN, fontSize: 12, fontWeight: '900', fontVariant: ['tabular-nums'] },
@@ -1748,8 +1874,8 @@ function createFinanceStyles(colors: ThemePalette) {
   colorRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, alignItems: 'center' },
   colorSwatch: { width: 25, height: 25, borderRadius: 13, borderWidth: 2, borderColor: SURFACE },
   colorSwatchSelected: { borderColor: INK },
-  summaryRow: { flexDirection: 'row', gap: 9 },
-  summaryCard: { flex: 1, minWidth: 0, backgroundColor: SURFACE, borderRadius: 15, borderWidth: 1, borderColor: BORDER, padding: 14, gap: 7, shadowColor: GREEN, shadowOpacity: 0.03, shadowRadius: 7, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
+  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
+  summaryCard: { flex: 1, minWidth: 94, backgroundColor: SURFACE, borderRadius: 15, borderWidth: 1, borderColor: BORDER, padding: 12, gap: 6, shadowColor: GREEN, shadowOpacity: 0.03, shadowRadius: 7, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
   summaryAmount: { color: INK, fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] },
   amount: { color: INK, fontSize: 12, fontWeight: '800', textAlign: 'right', fontVariant: ['tabular-nums'] },
   accountIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

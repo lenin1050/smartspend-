@@ -30,9 +30,10 @@ import {
   parseSmsMessages,
   parseReceiptText,
 } from './src/services/geminiService';
-import { accountForSms, categoryFromMerchantRules, createEmptyAppData, findDuplicateTransaction } from './src/services/financeData';
+import { accountForSms, categoryFromMerchantRules, createEmptyAppData, findDuplicateTransaction, getAccountBalance } from './src/services/financeData';
 import { findRecentDuplicateEntry } from './src/services/duplicateEntry';
 import { getPreviousMonth } from './src/services/monthlyReport';
+import { getSmartFinancialInsights } from './src/services/smartInsights';
 import { parseTransactionTags, splitTransactionAmounts } from './src/services/transactionEntries';
 import { useTheme } from './src/theme/ThemeProvider';
 import type { ThemePalette } from './src/theme/palette';
@@ -48,8 +49,6 @@ import {
 
 type TabKey = 'dashboard' | 'sms' | 'bills' | 'coach' | FinanceToolScreen;
 type TabHref = `/(tabs)/${TabKey}`;
-type DashboardFilter = string;
-
 const SAMPLE_SMS = [
   {
     label: 'HDFC · Food delivery',
@@ -144,7 +143,6 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     syncInboxSms,
   } = useAppData();
   const router = useRouter();
-  const [dashboardFilter, setDashboardFilter] = useState<DashboardFilter>('All');
   const [lockInput, setLockInput] = useState('');
   const [lockError, setLockError] = useState('');
   const [quickAddAmount, setQuickAddAmount] = useState('');
@@ -156,7 +154,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [quickAddNote, setQuickAddNote] = useState('');
   const [quickAddTagDraft, setQuickAddTagDraft] = useState('');
   const [quickAddTags, setQuickAddTags] = useState<string[]>([]);
+  const [showQuickAddDetails, setShowQuickAddDetails] = useState(false);
   const [showQuickAddTags, setShowQuickAddTags] = useState(false);
+  const [dismissedDailyReminderDate, setDismissedDailyReminderDate] = useState('');
   const [quickAddFeedback, setQuickAddFeedback] = useState<{ message: string; tone: 'error' | 'success' | 'warning' } | null>(null);
   const [pendingDuplicate, setPendingDuplicate] = useState<{
     transactions: Transaction[];
@@ -171,6 +171,10 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     && reportReminderDay <= 3
     && data.settings.monthlyReportSentMonth !== reportReminderPreviousMonth
     && data.settings.monthlyReportReminderDismissedMonth !== reportReminderCurrentMonth;
+  const showDailyReminder = hydrated
+    && data.settings.dailyReminderEnabled
+    && !data.transactions.some((transaction) => transaction.date === todayString())
+    && dismissedDailyReminderDate !== todayString();
   const chatScrollRef = useRef<ScrollViewInstance | null>(null);
 
   useEffect(() => {
@@ -193,37 +197,18 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     return undefined;
   }, [activeTab, data.chatHistory]);
 
-  const totals = useMemo(() => {
-    const today = todayString();
-    const currentMonth = today.slice(0, 7);
-    const monthTransactions = data.transactions.filter((item) => item.date.slice(0, 7) === currentMonth);
-    const debits = monthTransactions.filter((item) => item.type === 'Debit');
-    const credits = monthTransactions.filter((item) => item.type === 'Credit');
-    const total = debits.reduce((sum, item) => sum + item.amount, 0);
-    const income = credits.reduce((sum, item) => sum + item.amount, 0);
-    const todayExpense = debits.filter((item) => item.date === today).reduce((sum, item) => sum + item.amount, 0);
-    const wasteful = debits.filter((item) => item.isWasteful).reduce((sum, item) => sum + item.amount, 0);
-    const essential = Math.max(0, total - wasteful);
-    const categories = [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)];
-    const byCategory = categories.map((category) => ({
-      category,
-      amount: debits
-        .filter((item) => item.category === category)
-        .reduce((sum, item) => sum + item.amount, 0),
-    }));
-    const topCategory = [...byCategory].filter((item) => item.amount > 0).sort((a, b) => b.amount - a.amount)[0];
-    return { total, income, todayExpense, wasteful, essential, byCategory, topCategory, count: debits.length };
-  }, [data.transactions, data.customCategories]);
-
-  const visibleTransactions = useMemo(() => {
-    return [...data.transactions]
-      .filter((item) => {
-        if (dashboardFilter === 'All') return true;
-        if (dashboardFilter === 'Wasteful') return item.isWasteful;
-        return item.category === dashboardFilter;
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [data.transactions, dashboardFilter]);
+  const recentTransactions = useMemo(
+    () => [...data.transactions].sort((left, right) => right.date.localeCompare(left.date)).slice(0, 5),
+    [data.transactions],
+  );
+  const availableBalance = useMemo(
+    () => data.accounts.reduce((sum, account) => account.group === 'Cards' ? sum : sum + getAccountBalance(account, data), 0),
+    [data.accounts, data.transactions, data.transfers],
+  );
+  const dailySafeToSpend = useMemo(
+    () => getSmartFinancialInsights(data.transactions, data.budgets).dailySafeToSpend,
+    [data.transactions, data.budgets],
+  );
 
   const quickAddCategoryOptions = useMemo(
     () => quickAddType === 'Debit'
@@ -255,25 +240,6 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const selectedQuickAddAccountId = !quickAddAccountExplicit && suggestedQuickAddAccountId
     ? suggestedQuickAddAccountId
     : fallbackQuickAddAccountId;
-  const upcomingRecurringBills = useMemo(() => {
-    const today = new Date();
-    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-    const weekAhead = todayStart + 7 * 24 * 60 * 60 * 1000;
-    return data.recurringBills
-      .filter((bill) => bill.isActive)
-      .map((bill) => ({
-        bill,
-        dueAt: new Date(`${bill.nextDueDate}T00:00:00`).getTime(),
-      }))
-      .filter(({ dueAt }) => Number.isFinite(dueAt) && dueAt <= weekAhead)
-      .sort((left, right) => left.dueAt - right.dueAt)
-      .slice(0, 3)
-      .map(({ bill, dueAt }) => ({
-        bill,
-        daysUntil: Math.ceil((dueAt - todayStart) / (24 * 60 * 60 * 1000)),
-      }));
-  }, [data.recurringBills]);
-
   function updateData(updater: (current: AppData) => AppData): void {
     applyData(updater);
   }
@@ -308,12 +274,10 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       transactions: demo.transactions,
       receipts: demo.receipts,
     }));
-    setDashboardFilter('All');
   }
 
   function clearAll(): void {
     updateData(createEmptyAppData);
-    setDashboardFilter('All');
   }
 
   function addTransaction(transaction: Transaction, allowExistingDuplicate = false): boolean {
@@ -411,6 +375,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [manualType, setManualType] = useState<TransactionType>('Debit');
   const [manualTags, setManualTags] = useState<string[]>([]);
   const [manualTagDraft, setManualTagDraft] = useState('');
+  const [showManualTags, setShowManualTags] = useState(false);
   const [manualSplitEnabled, setManualSplitEnabled] = useState(false);
   const [manualSplits, setManualSplits] = useState<Array<{ id: string; category: string; amount: string }>>([]);
   const [manualNotes, setManualNotes] = useState('');
@@ -515,6 +480,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     setManualNotes('');
     setManualTags([]);
     setManualTagDraft('');
+    setShowManualTags(false);
     setManualSplitEnabled(false);
     setManualSplits([]);
     setManualWasteful(false);
@@ -561,6 +527,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     setQuickAddTagDraft('');
     setQuickAddTags([]);
     setShowQuickAddTags(false);
+    setShowQuickAddDetails(false);
     setQuickAddCategory(category);
     setQuickAddCategoryExplicit(false);
     setQuickAddAccountId(selectedQuickAddAccountId);
@@ -590,6 +557,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       setQuickAddTagDraft('');
       setQuickAddTags([]);
       setShowQuickAddTags(false);
+      setShowQuickAddDetails(false);
       setQuickAddCategory(transactions[0].category);
       setQuickAddCategoryExplicit(false);
       setQuickAddAccountId(transactions[0].accountId);
@@ -601,6 +569,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       setManualNotes('');
       setManualTags([]);
       setManualTagDraft('');
+      setShowManualTags(false);
       setManualSplitEnabled(false);
       setManualSplits([]);
       setManualWasteful(false);
@@ -676,7 +645,6 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }
 
   function renderDashboard(): React.JSX.Element {
-    const filters: DashboardFilter[] = ['All', 'Wasteful', ...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)];
     const categoryUsage = new Map<string, number>();
     const accountUsage = new Map<string, number>();
     data.transactions.forEach((transaction) => {
@@ -694,36 +662,23 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         || data.accounts.indexOf(left) - data.accounts.indexOf(right),
     );
     const commonAmounts = [100, 250, 500, 1000, 2000];
-    const currentMonth = todayString().slice(0, 7);
-    const dashboardBudgets = data.budgets
-      .filter((budget) => budget.month === currentMonth)
-      .slice(0, 2)
-      .map((budget) => {
-        const spent = data.transactions
-          .filter((transaction) => transaction.type === 'Debit'
-            && transaction.date.slice(0, 7) === currentMonth
-            && (!budget.category || transaction.category === budget.category))
-          .reduce((sum, transaction) => sum + transaction.amount, 0);
-        return { budget, spent, ratio: spent / budget.amount };
-      });
-    const topCategoryShare = totals.total && totals.topCategory
-      ? Math.round((totals.topCategory.amount / totals.total) * 100)
-      : 0;
     return (
       <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.widePageContent]} showsVerticalScrollIndicator={false}>
         {renderPageTitle('Your money, at a glance', 'A clearer picture of this month’s spending.')}
         <View style={[styles.heroCard, wide && styles.heroWide]}>
           <View style={styles.heroTopline}>
             <View>
-              <Text style={styles.heroEyebrow}>TOTAL SPENT THIS MONTH</Text>
-              <Text style={styles.heroAmount}>{formatInr(totals.total)}</Text>
+              <Text style={styles.heroEyebrow}>AVAILABLE BALANCE</Text>
+              <Text style={styles.heroAmount}>{formatInr(availableBalance)}</Text>
             </View>
-            <View style={styles.heroIcon}><MaterialCommunityIcons name="chart-donut" size={24} color={COLORS.lime} /></View>
+            <View style={styles.heroIcon}><MaterialCommunityIcons name="wallet-outline" size={24} color={COLORS.lime} /></View>
           </View>
           <View style={styles.heroDivider} />
           <View style={styles.heroFoot}>
-            <Text style={styles.heroFootText}>{totals.count} tracked expenses</Text>
-            <Text style={styles.heroFootText}>{new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</Text>
+            <Text style={styles.heroFootText}>Daily safe to spend</Text>
+            <Text style={styles.heroSafeAmount}>
+              {dailySafeToSpend === null ? 'Set a budget to see your allowance' : formatInr(dailySafeToSpend)}
+            </Text>
           </View>
         </View>
 
@@ -772,6 +727,21 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               <Text style={styles.quickAddButtonText}>Add</Text>
             </Pressable>
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showQuickAddDetails }}
+            onPress={() => {
+              const nextExpanded = !showQuickAddDetails;
+              setShowQuickAddDetails(nextExpanded);
+              if (!nextExpanded) setShowQuickAddTags(false);
+            }}
+            style={styles.quickAddDetailsToggle}
+          >
+            <Text style={styles.quickAddDetailsText}>{showQuickAddDetails ? 'Hide details' : 'Add details'}</Text>
+            <MaterialCommunityIcons name={showQuickAddDetails ? 'chevron-up' : 'chevron-down'} size={17} color={COLORS.redInk} />
+          </Pressable>
+          {showQuickAddDetails ? (
+            <>
           <View style={styles.quickAddSelectorRow}>
             <Text style={styles.quickAddLabel}>AMOUNT</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickAddChoices}>
@@ -893,240 +863,28 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               ) : null}
             </View>
           ) : null}
+            </>
+          ) : null}
           {quickAddFeedback ? <InlineMessage message={quickAddFeedback.message} tone={quickAddFeedback.tone} /> : null}
         </View>
 
-        <View style={[styles.metricGrid, wide && styles.metricGridWide]}>
-          <MetricCard label="Essential spend" amount={totals.essential} icon="shield-check-outline" tone="green" />
-          <MetricCard label="Avoidable spend" amount={totals.wasteful} icon="alert-circle-outline" tone="amber" />
-          <MetricCard
-            label="Top category"
-            amount={totals.topCategory?.amount ?? 0}
-            icon="trending-up"
-            tone="blue"
-            detail={totals.topCategory?.amount ? totals.topCategory.category : 'No activity yet'}
-          />
-        </View>
-
-        <View style={[styles.card, styles.budgetSnapshotCard]}>
-          <View style={styles.budgetSnapshotHeader}>
-            <View>
-              <Text style={styles.budgetSnapshotTitle}>Monthly budget</Text>
-              <Text style={styles.budgetSnapshotSubtitle}>This month’s caps and progress</Text>
-            </View>
-            <Pressable accessibilityRole="button" onPress={() => router.navigate('/(tabs)/budgets')} style={styles.budgetSnapshotAction}>
-              <Text style={styles.budgetSnapshotActionText}>{dashboardBudgets.length ? 'Manage' : 'Set a cap'}</Text>
-            </Pressable>
-          </View>
-          {dashboardBudgets.length ? dashboardBudgets.map(({ budget, spent, ratio }) => (
-            <View key={budget.id} style={styles.budgetSnapshotRow}>
-              <View style={styles.budgetSnapshotValues}>
-                <Text style={styles.budgetSnapshotCategory}>{budget.category ?? 'All categories'}</Text>
-                <Text style={styles.budgetSnapshotAmount}>{formatInr(spent)} / {formatInr(budget.amount)}</Text>
-              </View>
-              <View style={styles.progressTrack}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    {
-                      width: `${Math.min(100, ratio * 100)}%`,
-                      backgroundColor: ratio >= 1 ? COLORS.expense : ratio >= 0.8 ? COLORS.warning : COLORS.green,
-                    },
-                  ]}
-                />
-              </View>
-              {ratio >= 0.8 ? (
-                <Text style={[styles.budgetSnapshotStatus, ratio >= 1 && styles.budgetSnapshotOver]}>
-                  {ratio >= 1 ? 'Over cap' : 'Near cap'}
-                </Text>
-              ) : null}
-            </View>
-          )) : (
-            <View style={styles.budgetSnapshotEmpty}>
-              <MaterialCommunityIcons name="chart-donut" size={18} color={COLORS.muted} />
-              <Text style={styles.budgetSnapshotEmptyText}>No monthly caps yet. Add one to keep spending on track.</Text>
-            </View>
-          )}
-        </View>
-
-        <View>
-          <View style={styles.quickAccessHeading}>
-            <Text style={styles.quickAccessTitle}>Your activity</Text>
-            <Text style={styles.quickAccessSubtitle}>Live snapshots · Tap to explore</Text>
-          </View>
-          <View style={[styles.quickAccessGrid, wide && styles.quickAccessGridWide]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open transactions"
-              onPress={() => router.navigate('/(tabs)/transactions')}
-              style={styles.quickAccessCard}
-            >
-              <View style={styles.quickAccessCardHeader}>
-                <View style={[styles.quickAccessIcon, styles.quickAccessIconGreen]}>
-                  <MaterialCommunityIcons name="format-list-bulleted" size={18} color={COLORS.green} />
-                </View>
-                <Text style={styles.quickAccessCardTitle}>Transactions</Text>
-                <MaterialCommunityIcons name="arrow-top-right" size={16} color={COLORS.muted} />
-              </View>
-              <Text style={styles.quickAccessCaption}>Daily · Calendar · Monthly</Text>
-              <View style={styles.quickAccessMetricRow}>
-                <View style={styles.quickAccessMetric}>
-                  <Text style={styles.quickAccessMetricLabel}>TODAY</Text>
-                  <Text style={styles.quickAccessMetricValue}>{formatInr(totals.todayExpense)}</Text>
-                </View>
-                <View style={styles.quickAccessMetric}>
-                  <Text style={styles.quickAccessMetricLabel}>THIS MONTH</Text>
-                  <Text style={styles.quickAccessMetricValue}>{formatInr(totals.total)}</Text>
-                </View>
-              </View>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open stats"
-              onPress={() => router.navigate('/(tabs)/stats')}
-              style={styles.quickAccessCard}
-            >
-              <View style={styles.quickAccessCardHeader}>
-                <View style={[styles.quickAccessIcon, styles.quickAccessIconBlue]}>
-                  <MaterialCommunityIcons name="chart-donut" size={18} color={COLORS.blueInk} />
-                </View>
-                <Text style={styles.quickAccessCardTitle}>Stats</Text>
-                <MaterialCommunityIcons name="arrow-top-right" size={16} color={COLORS.muted} />
-              </View>
-              <Text style={styles.quickAccessCaption}>Monthly income, expenses & category shares</Text>
-              <View style={styles.quickAccessMetricRow}>
-                <View style={styles.quickAccessMetric}>
-                  <Text style={styles.quickAccessMetricLabel}>INCOME</Text>
-                  <Text style={styles.quickAccessMetricValue}>{formatInr(totals.income)}</Text>
-                </View>
-                <View style={styles.quickAccessMetric}>
-                  <Text style={styles.quickAccessMetricLabel}>EXPENSES</Text>
-                  <Text style={styles.quickAccessMetricValue}>{formatInr(totals.total)}</Text>
-                </View>
-              </View>
-              <View style={styles.quickAccessTopCategory}>
-                <Text style={styles.quickAccessTopLabel}>TOP · {topCategoryShare}%</Text>
-                <Text numberOfLines={1} style={styles.quickAccessTopValue}>
-                  {totals.topCategory ? `${totals.topCategory.category} · ${formatInr(totals.topCategory.amount)}` : 'No activity yet'}
-                </Text>
-              </View>
-            </Pressable>
-          </View>
-        </View>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open local backup and restore"
-          onPress={() => router.navigate('/(tabs)/more')}
-          style={styles.infoCard}
-        >
-          <View style={styles.infoIcon}><MaterialCommunityIcons name="shield-lock-outline" size={20} color={COLORS.green} /></View>
-          <View style={styles.infoCopy}>
-            <Text style={styles.infoTitle}>100% Stored Locally on Your Device</Text>
-            <Text style={styles.infoBody}>Zero Server Sync. Tap for local backup, export, and restore options.</Text>
-          </View>
-          <MaterialCommunityIcons name="chevron-right" size={22} color={COLORS.green} />
-        </Pressable>
-
-        {upcomingRecurringBills.length ? (
-          <View style={styles.card}>
-            <SectionHeading title="Upcoming payments" subtitle="Local reminders · due within 7 days" />
-            {upcomingRecurringBills.map(({ bill, daysUntil }) => (
-              <View key={bill.id} style={styles.recurringPromptRow}>
-                <View style={styles.recurringPromptCopy}>
-                  <Text style={styles.recurringPromptTitle} numberOfLines={1}>{bill.title}</Text>
-                  <Text style={styles.recurringPromptMeta}>{bill.category} · {bill.cadence}</Text>
-                </View>
-                <View style={styles.recurringPromptValue}>
-                  <Text style={styles.recurringPromptAmount}>{formatInr(bill.amount)}</Text>
-                  <Text style={[styles.recurringPromptDue, daysUntil < 0 && styles.recurringPromptOverdue]}>
-                    {daysUntil < 0
-                      ? `Overdue ${Math.abs(daysUntil)}d`
-                      : daysUntil === 0
-                        ? 'Due today'
-                        : `Due in ${daysUntil}d`}
-                  </Text>
-                </View>
-              </View>
-            ))}
-            <Pressable style={styles.reportLink} onPress={() => router.navigate('/(tabs)/budgets')}>
-              <Text style={styles.reportLinkText}>Review recurring payments</Text>
-              <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.green} />
-            </Pressable>
-          </View>
-        ) : null}
-
-        <View style={[styles.twoColumnRow, wide && styles.twoColumnWide]}>
-          <View style={[styles.card, styles.categoryCard, wide && styles.columnCard]}>
-            <SectionHeading title="Spending by category" subtitle="Where your money went" />
-            {totals.total > 0 ? totals.byCategory.map(({ category, amount }) => {
-              const percent = Math.round((amount / totals.total) * 100);
-              return (
-                <View key={category} style={styles.categoryRow}>
-                  <View style={styles.categoryLabelRow}>
-                    <Text style={styles.categoryLabel}>{category}</Text>
-                    <Text style={styles.categoryAmount}>{formatInr(amount)} <Text style={styles.percentText}>{percent}%</Text></Text>
-                  </View>
-                  <View style={styles.progressTrack}>
-                    <View style={[styles.progressFill, { width: `${Math.min(100, percent)}%` }]} />
-                  </View>
-                </View>
-              );
-            }) : (
-              <EmptyHint title="Nothing tracked yet" body="Load review data or add an expense to see your breakdown." />
-            )}
-          </View>
-
-          <View style={[styles.card, styles.reportCard, wide && styles.columnCard]}>
-            <View style={styles.reportIcon}><MaterialCommunityIcons name="calendar-month-outline" size={22} color={COLORS.green} /></View>
-            <Text style={styles.reportKicker}>MONTH-END REPORT</Text>
-            <Text style={styles.reportTitle}>Small choices, clearer progress.</Text>
-            <Text style={styles.reportCopy}>
-              {totals.total
-                ? `You’ve tracked ${formatInr(totals.total)} so far. Review your ${totals.topCategory?.category ?? 'spending'} and choose one habit to improve next month.`
-                : 'Your monthly report will take shape as you track expenses. Your data stays on this device.'}
-            </Text>
-            <Pressable style={styles.reportLink} onPress={() => router.navigate('/(tabs)/coach')}>
-              <Text style={styles.reportLinkText}>Ask your AI coach</Text>
-              <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.green} />
-            </Pressable>
-          </View>
-        </View>
-
         <View style={[styles.card, styles.transactionsCard]}>
-          <View style={styles.listHeader}>
-            <SectionHeading title="Recent transactions" subtitle="Review the details and adjust flags anytime" />
-            <View style={styles.headerButtons}>
-              <Pressable onPress={loadDemo} style={styles.secondaryButton}>
-                <MaterialCommunityIcons name="flask-outline" size={16} color={COLORS.green} />
-                <Text style={styles.secondaryButtonText}>Load Demo Data (Review Mode)</Text>
-              </Pressable>
-              <Pressable onPress={clearAll} style={styles.clearButton}>
-                <Text style={styles.clearButtonText}>Clear All</Text>
-              </Pressable>
-            </View>
+          <View style={styles.recentTransactionsHeader}>
+            <SectionHeading title="Recent transactions" subtitle="Your latest five entries" />
+            <Pressable accessibilityRole="button" onPress={() => router.navigate('/(tabs)/transactions')} style={styles.viewAllButton}>
+              <Text style={styles.viewAllText}>View all</Text>
+              <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.redInk} />
+            </Pressable>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-            {filters.map((filter) => (
-              <Pressable
-                key={filter}
-                onPress={() => setDashboardFilter(filter)}
-                style={[styles.filterChip, dashboardFilter === filter && styles.filterChipActive]}
-              >
-                <Text style={[styles.filterText, dashboardFilter === filter && styles.filterTextActive]}>{filter}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-          {visibleTransactions.length ? visibleTransactions.map((transaction) => (
+          {recentTransactions.length ? recentTransactions.map((transaction) => (
             <TransactionRow key={transaction.id} transaction={transaction} onToggle={() => toggleWasteful(transaction.id)} />
           )) : (
             <EmptyHint
-              title={data.transactions.length ? 'No matching transactions' : 'Your spending starts here'}
-              body={data.transactions.length ? 'Choose another filter to see more activity.' : 'Load demo data or track a bank SMS, receipt, or manual expense.'}
+              title="Your spending starts here"
+              body="Load review data from More, or track a bank SMS, receipt, or manual expense."
             />
           )}
         </View>
-        <Text style={styles.privacyNote}><MaterialCommunityIcons name="lock-outline" size={13} color={COLORS.muted} /> Your financial data is stored locally on this device.</Text>
       </ScrollView>
     );
   }
@@ -1296,7 +1054,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               <>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ selected: manualSplitEnabled }}
+                  accessibilityState={{ expanded: manualSplitEnabled }}
                   onPress={() => {
                     if (manualSplitEnabled) {
                       setManualSplitEnabled(false);
@@ -1317,7 +1075,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                     {manualSplitEnabled ? <MaterialCommunityIcons name="check" size={14} color={COLORS.surface} /> : null}
                   </View>
                   <View style={styles.toggleCopy}>
-                    <Text style={styles.toggleTitle}>Split expense across categories</Text>
+                    <Text style={styles.toggleTitle}>Split expense (optional)</Text>
                     <Text style={styles.toggleDetail}>Portion amounts must match the total.</Text>
                   </View>
                 </Pressable>
@@ -1386,25 +1144,38 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 </Pressable>
               ))}
             </ScrollView>
-            <Text style={styles.fieldLabel}>TAGS (OPTIONAL)</Text>
-            <TextInput
-              value={manualTagDraft}
-              onChangeText={setManualTagDraft}
-              placeholder="Comma-separated, e.g. #trip, shared"
-              placeholderTextColor={COLORS.placeholder}
-              style={styles.input}
-            />
-            {data.customTags.length ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
-                  {data.customTags.map((tag) => {
-                    const selected = manualTags.includes(tag);
-                    return (
-                      <Pressable key={tag} onPress={() => setManualTags(selected ? manualTags.filter((item) => item !== tag) : [...manualTags, tag])} style={[styles.filterChip, selected && styles.filterChipActive]}>
-                        <Text style={[styles.filterText, selected && styles.filterTextActive]}>#{tag}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
+            {manualTags.length ? <Text style={styles.smallPrint}>Tags: {manualTags.map((tag) => `#${tag}`).join(' ')}</Text> : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showManualTags }}
+              onPress={() => setShowManualTags(!showManualTags)}
+              style={styles.secondaryToggle}
+            >
+              <Text style={styles.secondaryToggleText}>{showManualTags ? 'Hide tags' : 'Add tags (optional)'}</Text>
+              <MaterialCommunityIcons name={showManualTags ? 'chevron-up' : 'chevron-down'} size={17} color={COLORS.redInk} />
+            </Pressable>
+            {showManualTags ? (
+              <>
+                <TextInput
+                  value={manualTagDraft}
+                  onChangeText={setManualTagDraft}
+                  placeholder="Comma-separated, e.g. #trip, shared"
+                  placeholderTextColor={COLORS.placeholder}
+                  style={styles.input}
+                />
+                {data.customTags.length ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
+                    {data.customTags.map((tag) => {
+                      const selected = manualTags.includes(tag);
+                      return (
+                        <Pressable key={tag} onPress={() => setManualTags(selected ? manualTags.filter((item) => item !== tag) : [...manualTags, tag])} style={[styles.filterChip, selected && styles.filterChipActive]}>
+                          <Text style={[styles.filterText, selected && styles.filterTextActive]}>#{tag}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+              </>
             ) : null}
             <Text style={styles.fieldLabel}>NOTES (OPTIONAL)</Text>
             <TextInput value={manualNotes} onChangeText={setManualNotes} placeholder="Add a little context…" placeholderTextColor={COLORS.placeholder} style={styles.input} />
@@ -1514,7 +1285,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         ? renderBills()
         : activeTab === 'coach'
           ? renderCoach()
-          : <FinanceTools screen={activeTab} onNavigate={navigateFinanceTool} />;
+          : <FinanceTools screen={activeTab} onNavigate={navigateFinanceTool} onLoadDemo={loadDemo} onClearAll={clearAll} />;
 
   return (
     <SafeAreaView style={styles.app}>
@@ -1526,14 +1297,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
           <Text style={styles.storageWarningText}>{storageMessage}</Text>
         </View>
       ) : null}
-      {hydrated && data.settings.dailyReminderEnabled && !data.transactions.some((transaction) => transaction.date === todayString()) ? (
-        <Pressable onPress={() => router.navigate('/(tabs)/transactions')} style={styles.reminderBanner}>
-          <MaterialCommunityIcons name="calendar-check-outline" size={16} color={COLORS.amberInk} />
-          <Text style={styles.reminderBannerText}>A gentle reminder to log today’s spending.</Text>
-          <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.amberInk} />
-        </Pressable>
-      ) : null}
-      {showMonthlyReportReminder ? (
+      {activeTab === 'dashboard' && showMonthlyReportReminder ? (
         <View style={styles.monthlyReportReminderRow}>
           <Pressable
             accessibilityRole="button"
@@ -1552,6 +1316,22 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               ...current,
               settings: { ...current.settings, monthlyReportReminderDismissedMonth: reportReminderCurrentMonth },
             }))}
+            style={styles.reminderDismissButton}
+          >
+            <MaterialCommunityIcons name="close" size={17} color={COLORS.amberInk} />
+          </Pressable>
+        </View>
+      ) : activeTab === 'dashboard' && showDailyReminder ? (
+        <View style={styles.monthlyReportReminderRow}>
+          <Pressable onPress={() => router.navigate('/(tabs)/transactions')} style={styles.reminderBanner}>
+            <MaterialCommunityIcons name="calendar-check-outline" size={16} color={COLORS.amberInk} />
+            <Text style={styles.reminderBannerText}>A gentle reminder to log today’s spending.</Text>
+            <MaterialCommunityIcons name="arrow-right" size={16} color={COLORS.amberInk} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss daily spending reminder"
+            onPress={() => setDismissedDailyReminderDate(todayString())}
             style={styles.reminderDismissButton}
           >
             <MaterialCommunityIcons name="close" size={17} color={COLORS.amberInk} />
@@ -1633,34 +1413,6 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         </View>
       </Modal>
     </SafeAreaView>
-  );
-}
-
-function MetricCard({
-  label,
-  amount,
-  icon,
-  tone,
-  detail,
-}: {
-  label: string;
-  amount: number;
-  icon: keyof typeof MaterialCommunityIcons.glyphMap;
-  tone: 'green' | 'amber' | 'blue';
-  detail?: string;
-}): React.JSX.Element {
-  const { colors } = useTheme();
-  const COLORS = colors;
-  const styles = useAppStyles(colors);
-  const iconColor = tone === 'green' ? COLORS.income : tone === 'amber' ? COLORS.amberInk : COLORS.blueInk;
-  const iconBackground = tone === 'green' ? COLORS.incomeSoft : tone === 'amber' ? COLORS.amber : COLORS.blueSoft;
-  return (
-    <View style={styles.metricCard}>
-      <View style={[styles.metricIcon, { backgroundColor: iconBackground }]}><MaterialCommunityIcons name={icon} size={17} color={iconColor} /></View>
-      <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricAmount}>{formatInr(amount)}</Text>
-      {detail ? <Text style={styles.metricDetail}>{detail}</Text> : null}
-    </View>
   );
 }
 
@@ -1792,8 +1544,8 @@ function createAppStyles(COLORS: ThemePalette) {
   loadingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   loadingText: { color: COLORS.muted, fontSize: 13 },
   pageContent: { paddingHorizontal: 16, paddingTop: 23, paddingBottom: 26, gap: 16 },
-  widePageContent: { width: '100%', maxWidth: 1080, alignSelf: 'center', paddingHorizontal: 30, paddingTop: 28, gap: 18 },
-  narrowPageContent: { width: '100%', maxWidth: 780, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 28, gap: 18 },
+  widePageContent: { width: '100%', maxWidth: 1050, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 28, gap: 20 },
+  narrowPageContent: { width: '100%', maxWidth: 780, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 24, gap: 18 },
   pageTitle: { marginBottom: 2 },
   pageHeading: { color: COLORS.ink, fontSize: 25, fontWeight: '800', letterSpacing: -0.8 },
   pageSubtitle: { color: COLORS.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
@@ -1806,6 +1558,7 @@ function createAppStyles(COLORS: ThemePalette) {
   heroDivider: { height: 1, backgroundColor: COLORS.heroDivider, marginVertical: 17 },
   heroFoot: { flexDirection: 'row', justifyContent: 'space-between' },
   heroFootText: { color: COLORS.heroMuted, fontSize: 11, fontWeight: '600' },
+  heroSafeAmount: { color: COLORS.heroAmount, fontSize: 12, fontWeight: '800', textAlign: 'right', fontVariant: ['tabular-nums'] },
   metricGrid: { flexDirection: 'row', gap: 10 },
   metricGridWide: { gap: 13 },
   metricCard: { flex: 1, minWidth: 0, backgroundColor: COLORS.surface, borderRadius: 16, padding: 14, borderWidth: 1, borderColor: COLORS.line, shadowColor: COLORS.green, shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
@@ -1851,6 +1604,8 @@ function createAppStyles(COLORS: ThemePalette) {
   quickAddTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '800' },
   quickAddSubtitle: { color: COLORS.muted, fontSize: 9 },
   quickAddControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  quickAddDetailsToggle: { minHeight: 36, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, paddingHorizontal: 5 },
+  quickAddDetailsText: { color: COLORS.redInk, fontSize: 10, fontWeight: '700' },
   quickAddAmountWrap: { flex: 1, minWidth: 70, height: 46, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, backgroundColor: COLORS.subtleSurface, flexDirection: 'row', alignItems: 'center', gap: 5 },
   quickAddCurrency: { color: COLORS.green, fontSize: 14, fontWeight: '800' },
   quickAddAmountInput: { flex: 1, minWidth: 0, height: '100%', color: COLORS.ink, fontSize: 13, fontWeight: '700', paddingVertical: 0, fontVariant: ['tabular-nums'] },
@@ -1905,6 +1660,9 @@ function createAppStyles(COLORS: ThemePalette) {
   reportLink: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 15 },
   reportLinkText: { color: COLORS.green, fontWeight: '700', fontSize: 12 },
   transactionsCard: { paddingBottom: 8 },
+  recentTransactionsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  viewAllButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6 },
+  viewAllText: { color: COLORS.redInk, fontSize: 11, fontWeight: '800' },
   listHeader: { gap: 2 },
   headerButtons: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 11 },
   secondaryButton: { backgroundColor: COLORS.lime, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, flex: 1 },
@@ -1969,6 +1727,8 @@ function createAppStyles(COLORS: ThemePalette) {
   inlineErrorText: { color: COLORS.redInk },
   inlineWarningText: { color: COLORS.amberInk },
   inlineSuccessText: { color: COLORS.income },
+  secondaryToggle: { minHeight: 42, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 7, paddingHorizontal: 10, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, backgroundColor: COLORS.subtleSurface },
+  secondaryToggleText: { color: COLORS.redInk, fontSize: 11, fontWeight: '700' },
   billGrid: { gap: 13 },
   billGridWide: { flexDirection: 'row', alignItems: 'flex-start' },
   billColumn: { flex: 1, minWidth: 0 },
