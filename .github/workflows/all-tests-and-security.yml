@@ -178,3 +178,26 @@ jobs:
           path: load-tests/reports/
           if-no-files-found: warn
           retention-days: 30
+
+  collect-excel-reports:
+    name: Bundle all Excel test reports
+    needs:
+      - selenium-e2e-tests
+      - appium-e2e-tests
+      - security-review
+      - baseline-load-test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all job artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-reports
+          merge-multiple: true
+      - name: Upload combined Excel reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: all-test-excel-reports
+          path: all-reports/**/*.xlsx
+          if-no-files-found: warn
+          retention-days: 30
