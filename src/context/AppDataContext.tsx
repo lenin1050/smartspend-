@@ -1,11 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { AppData, Transaction } from '../types';
+import { AppData, OfflineParsedTransactionSuggestion, Transaction } from '../types';
 import { EMPTY_APP_DATA, loadAppData, saveAppData } from '../services/storage';
 import { createSmsTransaction, parseSmsMessages } from '../services/geminiService';
 import { accountForSms, categoryFromMerchantRules, findDuplicateTransaction } from '../services/financeData';
 import { fetchRecentInboxSms, requestSmsPermissions } from '../services/androidSms';
 import { getPrimarySmsDeduplicationKey, getSmsDeduplicationKeys, isBankTransactionSms, NativeSmsMessage } from '../services/smsSyncTypes';
+import {
+  AUTO_FILL_CONFIDENCE,
+  recordOfflineLearning,
+  recordOfflineLearningForTransactions,
+  SUGGESTION_CONFIDENCE,
+} from '../services/offlineMlEngine';
 
 const SMS_INBOX_FETCH_LIMIT = 200;
 
@@ -22,6 +28,9 @@ interface AppDataContextValue {
   smsSyncing: boolean;
   smsMessage: string;
   smsMessageTone: SmsMessageTone;
+  smsSuggestions: OfflineParsedTransactionSuggestion[];
+  acceptSmsSuggestion: (transactionId: string) => void;
+  dismissSmsSuggestion: (transactionId: string) => void;
   syncInboxSms: () => Promise<void>;
 }
 
@@ -36,6 +45,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
   const [smsSyncing, setSmsSyncing] = useState(false);
   const [smsMessage, setSmsMessage] = useState('');
   const [smsMessageTone, setSmsMessageTone] = useState<SmsMessageTone>('warning');
+  const [smsSuggestions, setSmsSuggestions] = useState<OfflineParsedTransactionSuggestion[]>([]);
   const processedSmsKeys = useRef(new Set<string>());
   const syncInProgress = useRef(false);
   const dataRef = useRef(data);
@@ -92,7 +102,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
     dataRef.current = data;
   }, [data]);
 
-  const trackSmsMessages = useCallback(async (messages: NativeSmsMessage[]): Promise<number> => {
+  const trackSmsMessages = useCallback(async (messages: NativeSmsMessage[]): Promise<{ added: number; suggested: number }> => {
     const freshMessages: NativeSmsMessage[] = [];
     for (const message of messages) {
       if (!isBankTransactionSms(message.body)) continue;
@@ -102,25 +112,38 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
       freshMessages.push(message);
     }
 
-    if (!freshMessages.length) return 0;
+    if (!freshMessages.length) return { added: 0, suggested: 0 };
     try {
       const currentData = dataRef.current;
       const parsed = await parseSmsMessages(
         freshMessages.map((message) => message.body),
         currentData.merchantRules,
+        currentData.offlineLearning,
       );
-      const transactions: Transaction[] = parsed.flatMap((item, index) => item.amount > 0
+      const candidates: OfflineParsedTransactionSuggestion[] = parsed.flatMap((item, index) => item.amount > 0
         ? [{
-          ...createSmsTransaction(
+          transaction: {
+            ...createSmsTransaction(
             {
               ...item,
               category: categoryFromMerchantRules(freshMessages[index].body, currentData.merchantRules) ?? item.category,
             },
             accountForSms(currentData, freshMessages[index].body),
-          ),
-          externalId: getPrimarySmsDeduplicationKey(freshMessages[index]),
+            ),
+            externalId: getPrimarySmsDeduplicationKey(freshMessages[index]),
+          },
+          confidence: item.confidence ?? 0,
+          reasons: item.reasons ?? [],
         }]
         : []);
+      const transactions = candidates
+        .filter((item) => item.confidence >= AUTO_FILL_CONFIDENCE)
+        .map((item) => item.transaction);
+      const suggested = candidates.filter((item) => (
+        item.confidence >= SUGGESTION_CONFIDENCE
+        && item.confidence < AUTO_FILL_CONFIDENCE
+      ));
+      if (suggested.length) setSmsSuggestions((current) => [...suggested, ...current].slice(0, 20));
       const seenIds = new Set(currentData.transactions.flatMap((transaction) => transaction.externalId ? [transaction.externalId] : []));
       const acceptedTransactions: Transaction[] = [];
       for (const transaction of transactions) {
@@ -140,11 +163,11 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
           existingIds.add(transaction.externalId);
           newTransactions.push(transaction);
         }
-        return newTransactions.length
-          ? { ...current, transactions: [...newTransactions, ...current.transactions] }
-          : current;
+        if (!newTransactions.length) return current;
+        const offlineLearning = recordOfflineLearningForTransactions(current.offlineLearning, newTransactions);
+        return { ...current, transactions: [...newTransactions, ...current.transactions], offlineLearning };
       });
-      return acceptedTransactions.length;
+      return { added: acceptedTransactions.length, suggested: suggested.length };
     } catch (error) {
       for (const message of freshMessages) {
         getSmsDeduplicationKeys(message).forEach((key) => processedSmsKeys.current.delete(key));
@@ -152,6 +175,24 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
       throw error;
     }
   }, [updateData]);
+
+  const acceptSmsSuggestion = useCallback((transactionId: string) => {
+    const suggestion = smsSuggestions.find((item) => item.transaction.id === transactionId);
+    if (!suggestion) return;
+    updateData((current) => {
+      if (findDuplicateTransaction(current.transactions, suggestion.transaction)) return current;
+      return {
+        ...current,
+        transactions: [suggestion.transaction, ...current.transactions],
+        offlineLearning: recordOfflineLearning(current.offlineLearning, suggestion.transaction),
+      };
+    });
+    setSmsSuggestions((current) => current.filter((item) => item.transaction.id !== transactionId));
+  }, [smsSuggestions, updateData]);
+
+  const dismissSmsSuggestion = useCallback((transactionId: string) => {
+    setSmsSuggestions((current) => current.filter((item) => item.transaction.id !== transactionId));
+  }, []);
 
   const syncInboxSms = useCallback(async (): Promise<void> => {
     if (Platform.OS !== 'android') {
@@ -177,13 +218,12 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
 
       const inboxMessages = await fetchRecentInboxSms(SMS_INBOX_FETCH_LIMIT);
       const transactionMessages = inboxMessages.filter((message) => isBankTransactionSms(message.body));
-      const added = await trackSmsMessages(transactionMessages);
-      setSmsNotice(
-        added
-          ? `Added ${added} new transaction SMS from the latest ${SMS_INBOX_FETCH_LIMIT} inbox messages.`
-          : `No new bank or UPI transaction SMS found in the latest ${SMS_INBOX_FETCH_LIMIT} messages.`,
-        added ? 'success' : 'warning',
-      );
+      const result = await trackSmsMessages(transactionMessages);
+      setSmsNotice([
+        result.added ? `Added ${result.added} high-confidence transaction SMS.` : '',
+        result.suggested ? `${result.suggested} medium-confidence message${result.suggested === 1 ? '' : 's'} ready for review below.` : '',
+        !result.added && !result.suggested ? `No new high-confidence bank or UPI transaction SMS found in the latest ${SMS_INBOX_FETCH_LIMIT} messages.` : '',
+      ].filter(Boolean).join(' '), result.added ? 'success' : 'warning');
     } catch (error) {
       setSmsNotice(
         `Could not sync inbox SMS: ${error instanceof Error ? error.message : String(error)}. You can paste messages manually.`,
@@ -213,9 +253,12 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
       smsSyncing,
       smsMessage,
       smsMessageTone,
+      smsSuggestions,
+      acceptSmsSuggestion,
+      dismissSmsSuggestion,
       syncInboxSms,
     }),
-    [data, hydrated, passcodeUnlocked, unlockApp, lockApp, storageMessage, updateData, smsSyncing, smsMessage, smsMessageTone, syncInboxSms],
+    [data, hydrated, passcodeUnlocked, unlockApp, lockApp, storageMessage, updateData, smsSyncing, smsMessage, smsMessageTone, smsSuggestions, acceptSmsSuggestion, dismissSmsSuggestion, syncInboxSms],
   );
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

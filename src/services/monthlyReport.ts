@@ -27,6 +27,7 @@ export interface MonthlyExpenseReport {
   topCategories: MonthlyReportCategory[];
   budgets: MonthlyReportBudget[];
   savingsGoals: MonthlyReportGoal[];
+  smartSummaryLines: string[];
 }
 
 export function getPreviousMonth(month: string): string {
@@ -40,6 +41,7 @@ export function buildMonthlyExpenseReport(
   transactions: Transaction[],
   budgets: BudgetCap[],
   savingsGoals: SavingsGoal[],
+  smartSummaryLines: string[] = [],
 ): MonthlyExpenseReport {
   if (!/^\d{4}-\d{2}$/.test(month) || Number(month.slice(5, 7)) < 1 || Number(month.slice(5, 7)) > 12) {
     throw new Error('Choose a valid report month.');
@@ -90,6 +92,7 @@ export function buildMonthlyExpenseReport(
       savedAmount: goal.savedAmount,
       progressPercent: Math.min(100, Math.max(0, goal.savedAmount / goal.targetAmount * 100)),
     })),
+    smartSummaryLines: [...smartSummaryLines],
   };
 }
 
@@ -107,5 +110,6 @@ export function monthlyExpenseReportToCsv(report: MonthlyExpenseReport): string 
   rows.push(...report.topCategories.map((item) => ['Top category', item.category, item.amount, '', item.sharePercent.toFixed(1)]));
   rows.push(...report.budgets.map((item) => ['Budget vs actual', item.category, item.actual, item.limit, '']));
   rows.push(...report.savingsGoals.map((item) => ['Savings goal', item.title, item.savedAmount, item.targetAmount, item.progressPercent.toFixed(1)]));
+  rows.push(...report.smartSummaryLines.map((line) => ['Local insight', line, '', '', '']));
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
 }

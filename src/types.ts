@@ -80,6 +80,14 @@ export interface ReceiptBill {
   nonFoodSubtotal: number;
   total: number;
   source: 'Bill Scan';
+  confidence?: number;
+  confidenceReasons?: string[];
+}
+
+export interface OfflineParsedTransactionSuggestion {
+  transaction: Transaction;
+  confidence: number;
+  reasons: string[];
 }
 
 export interface CustomCategory {
@@ -123,6 +131,18 @@ export interface MerchantCategoryRule {
   category: string;
 }
 
+export interface LearnedHintWeights {
+  categories: Record<string, number>;
+  accounts: Record<string, number>;
+}
+
+export interface OfflineLearningWeights {
+  merchantTokens: Record<string, LearnedHintWeights>;
+  merchantOverrides: Record<string, LearnedHintWeights>;
+  timeBuckets: Record<string, LearnedHintWeights>;
+  amountBuckets: Record<string, LearnedHintWeights>;
+}
+
 export interface AppSettings {
   defaultAccountId: string;
   dailyReminderEnabled: boolean;
@@ -150,6 +170,8 @@ export interface ParsedSms {
   category: string;
   isWasteful: boolean;
   wastefulReason: string;
+  confidence?: number;
+  reasons?: string[];
 }
 
 export interface AppData {
@@ -164,5 +186,6 @@ export interface AppData {
   customTags: string[];
   merchantRules: MerchantCategoryRule[];
   recurringBills: RecurringBill[];
+  offlineLearning: OfflineLearningWeights;
   settings: AppSettings;
 }

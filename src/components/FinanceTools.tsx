@@ -19,10 +19,20 @@ import {
   normalizeAppData,
 } from '../services/financeData';
 import { formatInr } from '../services/geminiService';
-import { findRecentDuplicateEntry } from '../services/duplicateEntry';
+import { scoreRecentDuplicate } from '../services/duplicateEntry';
 import { parseTransactionTags, splitTransactionAmounts } from '../services/transactionEntries';
 import { getSmartFinancialInsights } from '../services/smartInsights';
 import { buildMonthlyExpenseReport, getPreviousMonth, monthlyExpenseReportToCsv } from '../services/monthlyReport';
+import {
+  AUTO_FILL_CONFIDENCE,
+  createEmptyOfflineLearningWeights,
+  getOfflineActionableInsights,
+  getOfflineTransactionSuggestions,
+  getPreferredFundingAccount,
+  offlineInsightSummaryLines,
+  recordOfflineLearningForTransactions,
+  SUGGESTION_CONFIDENCE,
+} from '../services/offlineMlEngine';
 import { useTheme } from '../theme/ThemeProvider';
 import type { ThemePalette } from '../theme/palette';
 import {
@@ -142,8 +152,10 @@ export function FinanceTools({
   const [quickSplitEnabled, setQuickSplitEnabled] = useState(false);
   const [quickSplits, setQuickSplits] = useState<{ id: string; category: string; amount: string }[]>([]);
   const [quickCategory, setQuickCategory] = useState<string>(CATEGORIES[0]);
+  const [quickCategoryExplicit, setQuickCategoryExplicit] = useState(false);
   const [quickAccountSelection, setQuickAccountSelection] = useState('');
-  const [pendingDuplicate, setPendingDuplicate] = useState<Transaction[] | null>(null);
+  const [quickAccountExplicit, setQuickAccountExplicit] = useState(false);
+  const [pendingDuplicate, setPendingDuplicate] = useState<{ transactions: Transaction[]; reason: string } | null>(null);
   const [budgetCategory, setBudgetCategory] = useState('All categories');
   const [budgetAmount, setBudgetAmount] = useState('');
   const [categoryName, setCategoryName] = useState('');
@@ -172,15 +184,36 @@ export function FinanceTools({
     () => [...categories, ...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)],
     [categories, data.customCategories],
   );
-  const quickCategories = quickType === 'Debit'
-    ? categories
-    : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)];
+  const quickCategories = useMemo(
+    () => quickType === 'Debit'
+      ? categories
+      : [...INCOME_CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Income').map((item) => item.name)],
+    [categories, data.customCategories, quickType],
+  );
   const fromAccountId = data.accounts.some((account) => account.id === fromAccountSelection)
     ? fromAccountSelection
     : getDefaultAccountId(data);
   const quickAccount = data.accounts.some((account) => account.id === quickAccountSelection)
     ? quickAccountSelection
     : getDefaultAccountId(data);
+  const quickMlHints = getOfflineTransactionSuggestions(
+    quickTitle,
+    data.accounts,
+    data.offlineLearning,
+    { amount: money(quickAmount) || undefined, hour: new Date(`${selectedDate}T12:00:00`).getHours() },
+  );
+  const effectiveQuickCategory = quickType === 'Debit'
+    && !quickCategoryExplicit
+    && quickMlHints.category.confidence >= AUTO_FILL_CONFIDENCE
+    && quickCategories.includes(quickMlHints.category.value)
+    ? quickMlHints.category.value
+    : quickCategory;
+  const effectiveQuickAccount = !quickAccountExplicit
+    && quickMlHints.account.confidence >= AUTO_FILL_CONFIDENCE
+    && data.accounts.some((account) => account.id === quickMlHints.account.value)
+    ? quickMlHints.account.value
+    : quickAccount;
+  const preferredFundingAccount = getPreferredFundingAccount(data.accounts, data.transactions, data.offlineLearning);
   const recurringAccount = data.accounts.some((account) => account.id === recurringAccountSelection)
     ? recurringAccountSelection
     : getDefaultAccountId(data);
@@ -190,12 +223,37 @@ export function FinanceTools({
     [data.transactions, selectedMonth],
   );
   const monthlyReport = useMemo(
-    () => buildMonthlyExpenseReport(reportMonth, data.transactions, data.budgets, data.savingsGoals),
-    [reportMonth, data.transactions, data.budgets, data.savingsGoals],
+    () => {
+      const [year, month] = reportMonth.split('-').map(Number);
+      const reportInsights = getOfflineActionableInsights(
+        data.transactions,
+        data.budgets,
+        data.recurringBills,
+        data.savingsGoals,
+        new Date(year, month, 0),
+      );
+      return buildMonthlyExpenseReport(
+        reportMonth,
+        data.transactions,
+        data.budgets,
+        data.savingsGoals,
+        offlineInsightSummaryLines(reportInsights),
+      );
+    },
+    [reportMonth, data.transactions, data.budgets, data.recurringBills, data.savingsGoals],
+  );
+  const localActionableInsights = useMemo(
+    () => getOfflineActionableInsights(data.transactions, data.budgets, data.recurringBills, data.savingsGoals),
+    [data.transactions, data.budgets, data.recurringBills, data.savingsGoals],
   );
 
   function patchData(patch: Partial<AppData>): void {
     updateData((current) => ({ ...current, ...patch }));
+  }
+
+  function resetLearnedHints(): void {
+    patchData({ offlineLearning: createEmptyOfflineLearningWeights() });
+    setNotice('Learned hints reset on this device. Your transaction history is unchanged.');
   }
 
   function addOrEditAccount(): void {
@@ -348,14 +406,14 @@ export function FinanceTools({
       setNotice('Split portions must each be above ₹0 and add up to the total amount.');
       return;
     }
-    const matchedCategory = categoryFromMerchantRules(title, data.merchantRules) ?? quickCategory;
+    const matchedCategory = categoryFromMerchantRules(title, data.merchantRules) ?? effectiveQuickCategory;
     const tags = parseTransactionTags(quickTags, quickTagDraft);
     const common = {
       merchant: title,
       date: selectedDate,
       type: quickType,
       source: 'Manual' as const,
-      accountId: quickAccount || getDefaultAccountId(data),
+      accountId: effectiveQuickAccount || getDefaultAccountId(data),
       tags,
       isWasteful: false,
       wastefulReason: '',
@@ -374,8 +432,12 @@ export function FinanceTools({
         amount,
         category: matchedCategory,
       }];
-    if (transactions.some((transaction) => findRecentDuplicateEntry(data.transactions, transaction))) {
-      setPendingDuplicate(transactions);
+    const accountNames = Object.fromEntries(data.accounts.map((account) => [account.id, account.name]));
+    const duplicateMatch = transactions
+      .map((transaction) => scoreRecentDuplicate(data.transactions, transaction, accountNames))
+      .find((match) => match !== undefined);
+    if (duplicateMatch) {
+      setPendingDuplicate({ transactions, reason: duplicateMatch.reason });
       return;
     }
     for (const transaction of transactions) {
@@ -387,10 +449,13 @@ export function FinanceTools({
     patchData({
       transactions: [...transactions, ...data.transactions],
       customTags: [...new Set([...data.customTags, ...tags])],
+      offlineLearning: recordOfflineLearningForTransactions(data.offlineLearning, transactions),
     });
     setQuickTitle('');
     setQuickAmount('');
     setQuickTags([]);
+    setQuickCategoryExplicit(false);
+    setQuickAccountExplicit(false);
     setQuickTagDraft('');
     setShowQuickTags(false);
     setQuickSplitEnabled(false);
@@ -402,19 +467,23 @@ export function FinanceTools({
   function confirmDuplicateTransaction(): void {
     if (!pendingDuplicate) return;
     patchData({
-      transactions: [...pendingDuplicate, ...data.transactions],
-      customTags: [...new Set([...data.customTags, ...pendingDuplicate.flatMap((transaction) => transaction.tags)])],
+      transactions: [...pendingDuplicate.transactions, ...data.transactions],
+      customTags: [...new Set([...data.customTags, ...pendingDuplicate.transactions.flatMap((transaction) => transaction.tags)])],
+      offlineLearning: recordOfflineLearningForTransactions(data.offlineLearning, pendingDuplicate.transactions),
     });
+    const savedCount = pendingDuplicate.transactions.length;
     setPendingDuplicate(null);
     setQuickTitle('');
     setQuickAmount('');
     setQuickTags([]);
+    setQuickCategoryExplicit(false);
+    setQuickAccountExplicit(false);
     setQuickTagDraft('');
     setShowQuickTags(false);
     setQuickSplitEnabled(false);
     setQuickSplits([]);
     setShowQuickEntry(false);
-    setNotice(`${pendingDuplicate.length > 1 ? `Split expense (${pendingDuplicate.length} portions) added` : 'Transaction added'} anyway.`);
+    setNotice(`${savedCount > 1 ? `Split expense (${savedCount} portions) added` : 'Transaction added'} anyway.`);
   }
 
   function resetTransactionFilters(): void {
@@ -588,6 +657,7 @@ export function FinanceTools({
     updateData((current) => ({
       ...current,
       transactions: [transaction, ...current.transactions],
+      offlineLearning: recordOfflineLearningForTransactions(current.offlineLearning, [transaction]),
       recurringBills: current.recurringBills.map((item) => item.id === bill.id
         ? { ...item, nextDueDate: nextRecurringDate(TODAY, item.cadence) }
         : item),
@@ -771,6 +841,14 @@ export function FinanceTools({
           <View style={styles.headingRow}>
             <Heading title="Your accounts" subtitle="Select an account to edit or make it the default." />
           </View>
+          {preferredFundingAccount.confidence >= SUGGESTION_CONFIDENCE
+            && data.accounts.some((account) => account.id === preferredFundingAccount.value) ? (
+            <Text style={styles.localHint}>
+              Preferred funding account: {data.accounts.find((account) => account.id === preferredFundingAccount.value)?.name}
+            </Text>
+          ) : (
+            <Text style={styles.muted}>A preferred account hint will appear as you log expenses.</Text>
+          )}
           <DisclosureToggle
             title={editingAccountId ? 'Edit account' : 'Add an account'}
             subtitle="Create or update a cash, bank, card, or wallet account."
@@ -957,6 +1035,17 @@ export function FinanceTools({
         && (transactionTypeFilter === 'All' || transaction.type === transactionTypeFilter)
         && matchesDateRange;
     }).sort((left, right) => right.date.localeCompare(left.date));
+     const filterHint = localActionableInsights.anomalies[0]
+     ? {
+       category: localActionableInsights.anomalies[0].transaction.category,
+       message: `Unusual ${localActionableInsights.anomalies[0].transaction.category} spend detected.`,
+     }
+     : localActionableInsights.categoryShifts[0]
+       ? {
+         category: localActionableInsights.categoryShifts[0].category,
+         message: `${localActionableInsights.categoryShifts[0].category} changed ${Math.round(localActionableInsights.categoryShifts[0].changePercent)}% vs last month.`,
+       }
+       : null;
     const dayTransactions = filtered.filter((transaction) => transaction.date === selectedDate);
     const dailyIncome = dayTransactions.filter((transaction) => transaction.type === 'Credit').reduce((sum, item) => sum + item.amount, 0);
     const dailyExpense = dayTransactions.filter((transaction) => transaction.type === 'Debit').reduce((sum, item) => sum + item.amount, 0);
@@ -1000,12 +1089,28 @@ export function FinanceTools({
                 const nextType = value as TransactionType;
                 setQuickType(nextType);
                 setQuickCategory(nextType === 'Debit' ? categories[0] : INCOME_CATEGORIES[0]);
+                setQuickCategoryExplicit(false);
                 if (nextType === 'Credit') {
                   setQuickSplitEnabled(false);
                   setQuickSplits([]);
                 }
               }} />
-              <Chips values={quickCategories} selected={quickCategory} onSelect={setQuickCategory} />
+              <Chips values={quickCategories} selected={effectiveQuickCategory} onSelect={(value) => { setQuickCategory(value); setQuickCategoryExplicit(true); }} />
+              {quickTitle.trim()
+                && quickType === 'Debit'
+                && quickMlHints.category.confidence >= SUGGESTION_CONFIDENCE
+                && quickMlHints.category.confidence < AUTO_FILL_CONFIDENCE
+                && quickCategories.includes(quickMlHints.category.value) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => { setQuickCategory(quickMlHints.category.value); setQuickCategoryExplicit(true); }}
+                  style={styles.localHint}
+                >
+                  <Text style={styles.localHintText}>
+                    Suggested · {quickMlHints.category.value} · {Math.round(quickMlHints.category.confidence * 100)}% · Tap to use
+                  </Text>
+                </Pressable>
+              ) : null}
               {quickType === 'Debit' ? (
                 <>
                   <Pressable
@@ -1016,9 +1121,9 @@ export function FinanceTools({
                         setQuickSplitEnabled(false);
                         setQuickSplits([]);
                       } else {
-                        const secondCategory = categories.find((category) => category !== quickCategory) ?? quickCategory;
+                        const secondCategory = categories.find((category) => category !== effectiveQuickCategory) ?? effectiveQuickCategory;
                         setQuickSplits([
-                          { id: makeId('split'), category: quickCategory, amount: '' },
+                          { id: makeId('split'), category: effectiveQuickCategory, amount: '' },
                           { id: makeId('split'), category: secondCategory, amount: '' },
                         ]);
                         setQuickSplitEnabled(true);
@@ -1066,7 +1171,26 @@ export function FinanceTools({
                   ) : null}
                 </>
               ) : null}
-              <Chips values={data.accounts.map((account) => account.id)} labels={data.accounts.map((account) => account.name)} selected={quickAccount} onSelect={setQuickAccountSelection} />
+              <Chips
+                values={data.accounts.map((account) => account.id)}
+                labels={data.accounts.map((account) => account.name)}
+                selected={effectiveQuickAccount}
+                onSelect={(value) => { setQuickAccountSelection(value); setQuickAccountExplicit(true); }}
+              />
+              {quickTitle.trim()
+                && quickMlHints.account.confidence >= SUGGESTION_CONFIDENCE
+                && quickMlHints.account.confidence < AUTO_FILL_CONFIDENCE
+                && data.accounts.some((account) => account.id === quickMlHints.account.value) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => { setQuickAccountSelection(quickMlHints.account.value); setQuickAccountExplicit(true); }}
+                  style={styles.localHint}
+                >
+                  <Text style={styles.localHintText}>
+                    Suggested account · {data.accounts.find((account) => account.id === quickMlHints.account.value)?.name} · {Math.round(quickMlHints.account.confidence * 100)}% · Tap to use
+                  </Text>
+                </Pressable>
+              ) : null}
               {quickTags.length ? <Text style={styles.muted}>Tags: {quickTags.map((tag) => `#${tag}`).join(' ')}</Text> : null}
               <Pressable
                 accessibilityRole="button"
@@ -1095,10 +1219,11 @@ export function FinanceTools({
             <View style={styles.duplicateWarning}>
               <Text style={styles.duplicateWarningTitle}>Possible duplicate entry</Text>
               <Text style={styles.duplicateWarningText}>
-                {pendingDuplicate.length > 1
-                  ? `${pendingDuplicate.length} split portions for ${pendingDuplicate[0].merchant} include an entry saved within the last 10 minutes.`
-                  : `${formatInr(pendingDuplicate[0].amount)} · ${pendingDuplicate[0].merchant} · ${pendingDuplicate[0].category} was saved within the last 10 minutes.`}
+                {pendingDuplicate.transactions.length > 1
+                  ? `${pendingDuplicate.transactions.length} split portions for ${pendingDuplicate.transactions[0].merchant} include an entry saved within the last 10 minutes.`
+                  : `${formatInr(pendingDuplicate.transactions[0].amount)} · ${pendingDuplicate.transactions[0].merchant} · ${pendingDuplicate.transactions[0].category} was saved within the last 10 minutes.`}
               </Text>
+              <Text style={styles.muted}>{pendingDuplicate.reason}</Text>
               <View style={styles.duplicateActions}>
                 <Action label="Save Anyway" onPress={confirmDuplicateTransaction} />
                 <Action label="Cancel" onPress={() => setPendingDuplicate(null)} />
@@ -1106,6 +1231,11 @@ export function FinanceTools({
             </View>
           ) : null}
           <TextInput value={search} onChangeText={setSearch} placeholder="Search merchant, description, category, or account" style={styles.input} />
+          {filterHint && categories.includes(filterHint.category) ? (
+            <Pressable onPress={() => { setCategoryFilter(filterHint.category); setTransactionTypeFilter('Debit'); }} style={styles.localHint}>
+              <Text style={styles.localHintText}>Filter hint · {filterHint.message} Tap to view.</Text>
+            </Pressable>
+          ) : null}
           <View style={styles.filterControls}>
             <DisclosureToggle
               title={activeAdvancedFilters ? `Filters · ${activeAdvancedFilters} active` : 'Filters'}
@@ -1191,6 +1321,9 @@ export function FinanceTools({
       'Savings goals (current progress)',
       ...goalLines,
       '',
+      'On-device smart summary',
+      ...(monthlyReport.smartSummaryLines.length ? monthlyReport.smartSummaryLines : ['No additional local insights for this month yet.']),
+      '',
       'Generated locally on your device by Trackyo. No data was sent to a Trackyo server.',
     ].join('\n');
   }
@@ -1275,6 +1408,8 @@ export function FinanceTools({
 
   function renderStats(): React.JSX.Element {
     const insights = getSmartFinancialInsights(data.transactions, data.budgets);
+    const actionableInsights = localActionableInsights;
+    const actionableSummary = offlineInsightSummaryLines(actionableInsights);
     const type: TransactionType = statsType === 'Income' ? 'Credit' : 'Debit';
     const monthIncome = monthTransactions.filter((transaction) => transaction.type === 'Credit').reduce((sum, item) => sum + item.amount, 0);
     const monthExpenses = monthTransactions.filter((transaction) => transaction.type === 'Debit').reduce((sum, item) => sum + item.amount, 0);
@@ -1423,6 +1558,12 @@ export function FinanceTools({
                 ))
                 : <Text style={styles.muted}>Create a savings goal in Accounts to include its progress.</Text>}
             </View>
+            <View style={styles.reportSection}>
+              <Text style={styles.title}>On-device smart summary</Text>
+              {monthlyReport.smartSummaryLines.length
+                ? monthlyReport.smartSummaryLines.map((line, index) => <Text key={`${index}-${line}`} style={styles.muted}>{line}</Text>)
+                : <Text style={styles.muted}>Add transaction history, budgets, or savings goals to build local insights.</Text>}
+            </View>
             <Text style={styles.label}>RECIPIENT EMAIL (OPTIONAL)</Text>
             <View style={[styles.row, stackReportRecipient && styles.reportRecipientStack]}>
               <TextInput
@@ -1529,6 +1670,48 @@ export function FinanceTools({
                 </Pressable>
               </View>
             ) : null}
+            {data.transactions.some((transaction) => transaction.type === 'Debit') ? (
+              <>
+                <View style={styles.insightRow}>
+                  <View style={styles.insightIcon}><MaterialCommunityIcons name="chart-line" size={17} color={colors.green} /></View>
+                  <View style={styles.insightCopy}>
+                    <Text style={styles.insightLabel}>Month-end burn-rate estimate</Text>
+                    <Text style={styles.insightValue}>{formatInr(actionableInsights.forecast.predictedMonthEnd)}</Text>
+                    <Text style={styles.insightDetail}>
+                      {formatInr(actionableInsights.forecast.spentToDate)} tracked over {actionableInsights.forecast.daysElapsed} of {actionableInsights.forecast.daysInMonth} days.
+                    </Text>
+                  </View>
+                </View>
+                {actionableInsights.safeDailyToMonthEnd === null ? (
+                  <View style={styles.insightGuidance}>
+                    <MaterialCommunityIcons name="information-outline" size={16} color={colors.blueInk} />
+                    <Text style={styles.insightGuidanceText}>Set a monthly budget to calculate safe daily spend through month-end.</Text>
+                    <Pressable onPress={() => onNavigate('budgets')} style={styles.insightAction}><Text style={styles.insightActionText}>Set budget</Text></Pressable>
+                  </View>
+                ) : (
+                  <View style={styles.insightRow}>
+                    <View style={styles.insightIcon}><MaterialCommunityIcons name="wallet-outline" size={17} color={colors.green} /></View>
+                    <View style={styles.insightCopy}>
+                      <Text style={styles.insightLabel}>Safe daily spend to month-end</Text>
+                      <Text style={styles.insightValue}>{formatInr(actionableInsights.safeDailyToMonthEnd)}</Text>
+                      <Text style={styles.insightDetail}>Based on the remaining budget and calendar days left in this month.</Text>
+                    </View>
+                  </View>
+                )}
+                {actionableSummary.slice(actionableInsights.safeDailyToMonthEnd === null ? 1 : 2).map((line, index) => (
+                  <View key={`${index}-${line}`} style={styles.insightDetailRow}>
+                    <MaterialCommunityIcons name="lightbulb-outline" size={15} color={colors.amberInk} />
+                    <Text style={styles.insightDetail}>{line}</Text>
+                  </View>
+                ))}
+              </>
+            ) : (
+              <View style={styles.insightGuidance}>
+                <MaterialCommunityIcons name="information-outline" size={16} color={colors.blueInk} />
+                <Text style={styles.insightGuidanceText}>Log a few expenses to unlock local forecasts, unusual-spend alerts, and category trends.</Text>
+                <Pressable onPress={() => onNavigate('transactions')} style={styles.insightAction}><Text style={styles.insightActionText}>Add expense</Text></Pressable>
+              </View>
+            )}
             <Text style={styles.insightFootnote}>Calculated on this device from your saved transactions and budget caps.</Text>
           </View>
         ) : null}
@@ -1624,6 +1807,11 @@ export function FinanceTools({
           <View style={styles.actionRow}><Action label="Export JSON" onPress={() => { void exportData('json'); }} /><Action label="Export CSV" onPress={() => { void exportData('csv'); }} /></View>
           <Action label="Import JSON backup" onPress={() => { void importData(); }} />
           <Text style={styles.muted}>JSON restores accounts, transactions, budgets, rules, and settings. CSV contains a portable transaction ledger.</Text>
+        </View>
+        <View style={styles.card}>
+          <Heading title="Offline learning" subtitle="Personalized merchant and account hints stay inside encrypted local app data." />
+          <Text style={styles.muted}>Suggestions improve from transactions you save or confirm. Resetting hints does not remove your ledger.</Text>
+          <Action label="Reset learned hints" onPress={resetLearnedHints} />
         </View>
         <View style={styles.card}>
           <Heading title="Privacy & reminders" subtitle="Optional in-app privacy lock and daily logging reminder." />
@@ -1843,6 +2031,9 @@ function createFinanceStyles(colors: ThemePalette) {
   insightAction: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 7 },
   insightActionText: { color: GREEN, fontSize: 10, fontWeight: '900' },
   insightFootnote: { color: MUTED, fontSize: 9, lineHeight: 14, textAlign: 'center' },
+  insightDetailRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 5 },
+  localHint: { borderWidth: 1, borderColor: BORDER, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: GREEN_SOFT },
+  localHintText: { color: GREEN, fontSize: 10, lineHeight: 15, fontWeight: '700' },
   duplicateWarning: { gap: 8, padding: 13, borderRadius: 13, borderWidth: 1, borderColor: colors.warning, backgroundColor: WARNING_SOFT },
   duplicateWarningTitle: { color: WARNING, fontSize: 12, fontWeight: '900' },
   duplicateWarningText: { color: INK, fontSize: 11, lineHeight: 16 },

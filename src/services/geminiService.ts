@@ -7,11 +7,16 @@ import {
   ReceiptItem,
   Transaction,
   DEFAULT_ACCOUNT_ID,
+  OfflineLearningWeights,
 } from '../types';
 import { categoryFromMerchantRules } from './financeData';
 import {
   detectSpendingAnomalies,
+  estimateSmsConfidence,
+  extractAmountConfidence,
   forecastMonthEndSpending,
+  getOfflineTransactionSuggestions,
+  normalizeTransactionText,
   parseReceiptOcrText,
   predictExpenseCategory,
 } from './offlineMlEngine';
@@ -38,10 +43,8 @@ function makeId(): string {
 }
 
 function amountFrom(text: string): number {
-  const matches = text.match(/(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:inr|rs\.?)/i);
-  const value = matches?.[1] ?? matches?.[2];
-  if (value) return Number(value.replace(/,/g, ''));
-
+  const parsedAmount = extractAmountConfidence(text);
+  if (parsedAmount.value > 0) return parsedAmount.value;
   const candidates = [...text.matchAll(/(?:^|\s)([\d,]+\.\d{2})(?=\s|$)/g)];
   const fallback = candidates[candidates.length - 1]?.[1];
   return fallback ? Number(fallback.replace(/,/g, '')) : 0;
@@ -72,11 +75,14 @@ function parsedSmsFallback(text: string): ParsedSms {
   const payeeMatch =
     text.match(/(?:at|to|towards|merchant|upi[- ]?ref(?:erence)?|purchase at)\s+([A-Za-z][A-Za-z0-9 &.'_-]{1,34})/i) ??
     text.match(/(?:vpa|from)\s+([A-Za-z][A-Za-z0-9 &.'_-]{1,34})/i);
-  const merchant =
+  const merchantCandidate =
     payeeMatch?.[1]
       ?.split(/\s+(?:on|via|for|ref|txn|avl|bal)\b/i)[0]
       ?.replace(/[.,;:]+$/, '')
       .trim() ?? '';
+  const merchant = merchantCandidate
+    ? normalizeTransactionText(merchantCandidate, 'SMS').value.replace(/\s+/g, ' ').trim() || 'Bank transaction'
+    : 'Bank transaction';
   const category = categoryFrom(merchant || text);
   const wasteful = wastefulness(`${merchant} ${text}`, category);
   let date = today();
@@ -104,18 +110,35 @@ function parsedSmsFallback(text: string): ParsedSms {
   };
 }
 
-export async function parseSmsMessages(messages: string[], merchantRules: AppData['merchantRules'] = []): Promise<ParsedSms[]> {
+export async function parseSmsMessages(
+  messages: string[],
+  merchantRules: AppData['merchantRules'] = [],
+  learnedWeights?: OfflineLearningWeights,
+): Promise<ParsedSms[]> {
   return messages.map((message) => {
     const parsed = parsedSmsFallback(message);
     const category = categoryFromMerchantRules(message, merchantRules);
-    return category ? { ...parsed, category } : parsed;
+    const prediction = getOfflineTransactionSuggestions(
+      `${parsed.merchant} ${message}`,
+      [],
+      learnedWeights,
+      { amount: parsed.amount },
+    );
+    const confidence = estimateSmsConfidence(message, parsed.merchant, parsed.amount, parsed.type);
+    return {
+      ...parsed,
+      category: category ?? (prediction.category.confidence >= 0.58 ? prediction.category.value || parsed.category : parsed.category),
+      confidence: category ? 0.99 : confidence.confidence,
+      reasons: category ? ['Matched a saved merchant categorization rule.'] : [...confidence.reasons, ...prediction.category.reasons],
+    };
   });
 }
 
 export function createSmsTransaction(parsed: ParsedSms, accountId = DEFAULT_ACCOUNT_ID): Transaction {
+  const { confidence: _confidence, reasons: _reasons, ...transactionFields } = parsed;
   return {
     id: makeId(),
-    ...parsed,
+    ...transactionFields,
     source: 'SMS',
     accountId,
     tags: [],
@@ -147,8 +170,12 @@ export function createSampleReceipt(accountId = DEFAULT_ACCOUNT_ID): ReceiptBill
   };
 }
 
-export function parseReceiptText(receiptText: string, accountId = DEFAULT_ACCOUNT_ID): ReceiptBill {
-  const parsed = parseReceiptOcrText(receiptText);
+export function parseReceiptText(
+  receiptText: string,
+  accountId = DEFAULT_ACCOUNT_ID,
+  learnedWeights?: OfflineLearningWeights,
+): ReceiptBill {
+  const parsed = parseReceiptOcrText(receiptText, learnedWeights);
   if (!parsed.total || !parsed.items.length) {
     throw new Error('No receipt total or line items were detected. Check the pasted OCR text and try again.');
   }
@@ -173,6 +200,8 @@ export function parseReceiptText(receiptText: string, accountId = DEFAULT_ACCOUN
     nonFoodSubtotal,
     total: parsed.total,
     source: 'Bill Scan',
+    confidence: parsed.confidence,
+    confidenceReasons: parsed.reasons,
   };
 }
 

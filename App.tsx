@@ -31,9 +31,15 @@ import {
   parseReceiptText,
 } from './src/services/geminiService';
 import { accountForSms, categoryFromMerchantRules, createEmptyAppData, findDuplicateTransaction, getAccountBalance } from './src/services/financeData';
-import { findRecentDuplicateEntry } from './src/services/duplicateEntry';
+import { scoreRecentDuplicate } from './src/services/duplicateEntry';
 import { getPreviousMonth } from './src/services/monthlyReport';
 import { getSmartFinancialInsights } from './src/services/smartInsights';
+import {
+  AUTO_FILL_CONFIDENCE,
+  getOfflineTransactionSuggestions,
+  recordOfflineLearningForTransactions,
+  SUGGESTION_CONFIDENCE,
+} from './src/services/offlineMlEngine';
 import { parseTransactionTags, splitTransactionAmounts } from './src/services/transactionEntries';
 import { useTheme } from './src/theme/ThemeProvider';
 import type { ThemePalette } from './src/theme/palette';
@@ -42,6 +48,7 @@ import {
   CATEGORIES,
   ChatMessage,
   INCOME_CATEGORIES,
+  OfflineParsedTransactionSuggestion,
   ReceiptBill,
   Transaction,
   TransactionType,
@@ -140,6 +147,9 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     smsSyncing,
     smsMessage,
     smsMessageTone,
+    smsSuggestions,
+    acceptSmsSuggestion,
+    dismissSmsSuggestion,
     syncInboxSms,
   } = useAppData();
   const router = useRouter();
@@ -156,11 +166,13 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const [quickAddTags, setQuickAddTags] = useState<string[]>([]);
   const [showQuickAddDetails, setShowQuickAddDetails] = useState(false);
   const [showQuickAddTags, setShowQuickAddTags] = useState(false);
+  const [pastedSmsSuggestions, setPastedSmsSuggestions] = useState<OfflineParsedTransactionSuggestion[]>([]);
   const [dismissedDailyReminderDate, setDismissedDailyReminderDate] = useState('');
   const [quickAddFeedback, setQuickAddFeedback] = useState<{ message: string; tone: 'error' | 'success' | 'warning' } | null>(null);
   const [pendingDuplicate, setPendingDuplicate] = useState<{
     transactions: Transaction[];
     origin: 'quick-add' | 'bill-entry';
+    reason: string;
   } | null>(null);
   const { width } = useWindowDimensions();
   const wide = width >= 760;
@@ -222,18 +234,38 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       .sort((left, right) => right.date.localeCompare(left.date))[0] ?? null,
     [data.transactions, quickAddNote, quickAddType],
   );
+  const quickAddMlHints = useMemo(
+    () => getOfflineTransactionSuggestions(
+      quickAddNote,
+      data.accounts,
+      data.offlineLearning,
+      { amount: Number(quickAddAmount.replace(/,/g, '')) || undefined, hour: new Date().getHours() },
+    ),
+    [data.accounts, data.offlineLearning, quickAddAmount, quickAddNote],
+  );
   const suggestedQuickAddCategory = quickAddHistoryMatch
     && quickAddCategoryOptions.includes(quickAddHistoryMatch.category)
     ? quickAddHistoryMatch.category
-    : '';
+    : quickAddMlHints.category.confidence >= SUGGESTION_CONFIDENCE
+      && quickAddCategoryOptions.includes(quickAddMlHints.category.value)
+      ? quickAddMlHints.category.value
+      : '';
   const matchingQuickAddRuleCategory = categoryFromMerchantRules(quickAddNote, data.merchantRules);
   const suggestedQuickAddAccountId = quickAddHistoryMatch
     && data.accounts.some((account) => account.id === quickAddHistoryMatch.accountId)
     ? quickAddHistoryMatch.accountId
-    : '';
+    : quickAddMlHints.account.confidence >= AUTO_FILL_CONFIDENCE
+      && data.accounts.some((account) => account.id === quickAddMlHints.account.value)
+      ? quickAddMlHints.account.value
+      : '';
   const selectedQuickAddCategory = quickAddCategoryExplicit
     ? quickAddCategory
-    : matchingQuickAddRuleCategory ?? (suggestedQuickAddCategory || quickAddCategory);
+    : matchingQuickAddRuleCategory
+      ?? (quickAddHistoryMatch && quickAddCategoryOptions.includes(quickAddHistoryMatch.category)
+        ? quickAddHistoryMatch.category
+        : quickAddMlHints.category.confidence >= AUTO_FILL_CONFIDENCE && quickAddCategoryOptions.includes(quickAddMlHints.category.value)
+          ? quickAddMlHints.category.value
+          : quickAddCategory);
   const fallbackQuickAddAccountId = data.accounts.some((account) => account.id === quickAddAccountId)
     ? quickAddAccountId
     : data.settings.defaultAccountId;
@@ -290,13 +322,27 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       ...current,
       transactions: [transaction, ...current.transactions],
       customTags: [...new Set([...current.customTags, ...transaction.tags])],
+      offlineLearning: recordOfflineLearningForTransactions(current.offlineLearning, [transaction]),
     }));
     return true;
   }
 
   function addReceipt(receipt: ReceiptBill, fallbackNotice = ''): void {
     const wastefulItems = receipt.items.filter((item) => item.isWasteful);
+    const learnedCategory = getOfflineTransactionSuggestions(
+      receipt.merchant,
+      data.accounts,
+      data.offlineLearning,
+      { amount: receipt.total },
+    ).category;
+    const expenseCategories = [
+      ...CATEGORIES,
+      ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name),
+    ];
     const category = categoryFromMerchantRules(receipt.merchant, data.merchantRules)
+      ?? (learnedCategory.confidence >= AUTO_FILL_CONFIDENCE && expenseCategories.includes(learnedCategory.value)
+        ? learnedCategory.value
+        : undefined)
       ?? (/market|grocery|mart|basket/i.test(receipt.merchant)
       ? 'Groceries'
       : 'Food & Dining');
@@ -322,6 +368,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       ...current,
       receipts: [receipt, ...current.receipts],
       transactions: [transaction, ...current.transactions],
+      offlineLearning: recordOfflineLearningForTransactions(current.offlineLearning, [transaction]),
     }));
     setBillStatus(fallbackNotice || `${receipt.merchant} added — ${receipt.items.length} line items categorized.`);
   }
@@ -341,24 +388,39 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     setSmsError('');
     setSmsStatus('');
     try {
-      const parsed = await parseSmsMessages(messages, data.merchantRules);
-      const candidates = parsed.flatMap((item, index) => item.amount > 0
-        ? [createSmsTransaction(item, accountForSms(data, messages[index]))]
+      const parsed = await parseSmsMessages(messages, data.merchantRules, data.offlineLearning);
+      const candidates = parsed.flatMap((item, index) => item.amount > 0 && (item.confidence ?? 0) >= SUGGESTION_CONFIDENCE
+        ? [{
+          transaction: createSmsTransaction(item, accountForSms(data, messages[index])),
+          confidence: item.confidence ?? 0,
+          reasons: item.reasons ?? [],
+        }]
         : []);
+      const highConfidence = candidates.filter((item) => item.confidence >= AUTO_FILL_CONFIDENCE);
+      const mediumConfidence = candidates.filter((item) => item.confidence < AUTO_FILL_CONFIDENCE);
+      setPastedSmsSuggestions(mediumConfidence);
       const seen = [...data.transactions];
-      const transactions = candidates.filter((transaction) => {
+      const transactions = highConfidence.map((item) => item.transaction).filter((transaction) => {
         if (findDuplicateTransaction(seen, transaction)) return false;
         seen.push(transaction);
         return true;
       });
       if (!transactions.length) {
+        if (mediumConfidence.length) {
+          setSmsStatus(`${mediumConfidence.length} message${mediumConfidence.length === 1 ? '' : 's'} need review before tracking.`);
+          return;
+        }
         setSmsError(candidates.length
           ? 'Those transactions are already in your ledger.'
           : 'No transaction amount was found. Try a message containing an amount such as Rs. 500.00.');
         return;
       }
-      updateData((current) => ({ ...current, transactions: [...transactions, ...current.transactions] }));
-      setSmsStatus(`${transactions.length} transaction${transactions.length === 1 ? '' : 's'} tracked and saved on this device.`);
+      updateData((current) => ({
+        ...current,
+        transactions: [...transactions, ...current.transactions],
+        offlineLearning: recordOfflineLearningForTransactions(current.offlineLearning, transactions),
+      }));
+      setSmsStatus(`${transactions.length} high-confidence transaction${transactions.length === 1 ? '' : 's'} tracked locally${mediumConfidence.length ? `; ${mediumConfidence.length} suggestions need review` : ''}.`);
       setSmsText('');
     } finally {
       setSmsBusy(false);
@@ -367,10 +429,12 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
 
   const [billStatus, setBillStatus] = useState('');
   const [receiptOcrText, setReceiptOcrText] = useState('');
+  const [pendingReceipt, setPendingReceipt] = useState<ReceiptBill | null>(null);
   const [manualTitle, setManualTitle] = useState('');
   const [manualAmount, setManualAmount] = useState('');
   const [manualDate, setManualDate] = useState(todayString());
   const [manualCategory, setManualCategory] = useState<string>('Food & Dining');
+  const [manualCategoryExplicit, setManualCategoryExplicit] = useState(false);
   const [manualAccountId, setManualAccountId] = useState('');
   const [manualType, setManualType] = useState<TransactionType>('Debit');
   const [manualTags, setManualTags] = useState<string[]>([]);
@@ -385,6 +449,23 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     ? manualAccountId
     : data.settings.defaultAccountId;
 
+  useEffect(() => {
+    if (manualCategoryExplicit || manualType !== 'Debit' || !manualTitle.trim()) return;
+    const prediction = getOfflineTransactionSuggestions(
+      manualTitle,
+      data.accounts,
+      data.offlineLearning,
+      { amount: Number(manualAmount.replace(/,/g, '')) || undefined },
+    );
+    const availableCategories = [
+      ...CATEGORIES,
+      ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name),
+    ];
+    if (prediction.category.confidence >= AUTO_FILL_CONFIDENCE && availableCategories.includes(prediction.category.value)) {
+      setManualCategory(prediction.category.value);
+    }
+  }, [data.accounts, data.customCategories, data.offlineLearning, manualAmount, manualCategoryExplicit, manualTitle, manualType]);
+
   function parseReceiptInput(text = receiptOcrText): void {
     setBillStatus('');
     try {
@@ -392,11 +473,27 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         setBillStatus('Paste receipt OCR text to extract the merchant, date, total, and line items.');
         return;
       }
-      const receipt = parseReceiptText(text, selectedManualAccountId);
-      addReceipt(receipt, 'Receipt text parsed on-device. Review the extracted items before relying on them.');
+      const receipt = parseReceiptText(text, selectedManualAccountId, data.offlineLearning);
+      if ((receipt.confidence ?? 0) >= AUTO_FILL_CONFIDENCE) {
+        setPendingReceipt(null);
+        addReceipt(receipt, 'Receipt parsed on-device. Review the extracted items before relying on them.');
+        return;
+      }
+      if ((receipt.confidence ?? 0) >= SUGGESTION_CONFIDENCE) {
+        setPendingReceipt(receipt);
+        setBillStatus('Suggested receipt details are ready for review before saving.');
+        return;
+      }
+      setPendingReceipt(null);
+      setBillStatus('Receipt details were not clear enough to suggest. Try cleaner OCR text.');
     } catch (error) {
+      setPendingReceipt(null);
       setBillStatus(`Could not parse receipt text: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  function handleManualTitleChange(value: string): void {
+    setManualTitle(value);
   }
 
   function useSampleReceipt(): void {
@@ -456,8 +553,12 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         category: categoryFromMerchantRules(manualTitle, data.merchantRules) ?? manualCategory,
       })];
 
-    if (transactions.some((transaction) => findRecentDuplicateEntry(data.transactions, transaction))) {
-      setPendingDuplicate({ transactions, origin: 'bill-entry' });
+    const accountNames = Object.fromEntries(data.accounts.map((account) => [account.id, account.name]));
+    const duplicateMatch = transactions
+      .map((transaction) => scoreRecentDuplicate(data.transactions, transaction, accountNames))
+      .find((match) => match !== undefined);
+    if (duplicateMatch) {
+      setPendingDuplicate({ transactions, origin: 'bill-entry', reason: duplicateMatch.reason });
       return;
     }
     if (transactions.length === 1) {
@@ -473,6 +574,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         ...current,
         transactions: [...transactions, ...current.transactions],
         customTags: [...new Set([...current.customTags, ...tags])],
+        offlineLearning: recordOfflineLearningForTransactions(current.offlineLearning, transactions),
       }));
     }
     setManualTitle('');
@@ -481,6 +583,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     setManualTags([]);
     setManualTagDraft('');
     setShowManualTags(false);
+    setManualCategoryExplicit(false);
     setManualSplitEnabled(false);
     setManualSplits([]);
     setManualWasteful(false);
@@ -513,8 +616,13 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       wastefulReason: '',
       notes: note,
     });
-    if (findRecentDuplicateEntry(data.transactions, transaction)) {
-      setPendingDuplicate({ transactions: [transaction], origin: 'quick-add' });
+    const duplicateMatch = scoreRecentDuplicate(
+      data.transactions,
+      transaction,
+      Object.fromEntries(data.accounts.map((account) => [account.id, account.name])),
+    );
+    if (duplicateMatch) {
+      setPendingDuplicate({ transactions: [transaction], origin: 'quick-add', reason: duplicateMatch.reason });
       return;
     }
     if (!addTransaction(transaction)) {
@@ -548,6 +656,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
         ...current,
         transactions: [...transactions, ...current.transactions],
         customTags: [...new Set([...current.customTags, ...transactions.flatMap((transaction) => transaction.tags)])],
+        offlineLearning: recordOfflineLearningForTransactions(current.offlineLearning, transactions),
       }));
     }
 
@@ -840,19 +949,32 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               </View>
             </>
           ) : null}
-          {quickAddHistoryMatch ? (
+          {quickAddHistoryMatch || (
+            quickAddMlHints.category.confidence >= SUGGESTION_CONFIDENCE
+            && quickAddMlHints.category.confidence < AUTO_FILL_CONFIDENCE
+          ) ? (
             <View style={styles.quickAddSuggestion}>
               <Text style={styles.quickAddSuggestionText}>
-                Past match: {quickAddHistoryMatch.merchant}
-                {suggestedQuickAddCategory ? ` · ${suggestedQuickAddCategory}` : ''}
-                {suggestedQuickAddAccountId ? ` · ${data.accounts.find((account) => account.id === suggestedQuickAddAccountId)?.name ?? ''}` : ''}
+                {quickAddHistoryMatch
+                  ? `Past match: ${quickAddHistoryMatch.merchant}`
+                  : `Suggested: ${quickAddMlHints.category.value}`}
+                {quickAddHistoryMatch && suggestedQuickAddCategory ? ` · ${suggestedQuickAddCategory}` : ''}
+                {quickAddHistoryMatch && suggestedQuickAddAccountId ? ` · ${data.accounts.find((account) => account.id === suggestedQuickAddAccountId)?.name ?? ''}` : ''}
               </Text>
-              {(quickAddCategoryExplicit || quickAddAccountExplicit) && (suggestedQuickAddCategory || suggestedQuickAddAccountId) ? (
+              {quickAddMlHints.category.confidence >= SUGGESTION_CONFIDENCE
+                && quickAddMlHints.category.confidence < AUTO_FILL_CONFIDENCE
+                && quickAddCategoryOptions.includes(quickAddMlHints.category.value) ? (
+                <Text style={styles.suggestedBadge}>Suggested</Text>
+              ) : null}
+              {(quickAddCategoryExplicit || quickAddAccountExplicit) && (suggestedQuickAddCategory || suggestedQuickAddAccountId)
+                || quickAddMlHints.category.confidence >= SUGGESTION_CONFIDENCE
+                  && quickAddMlHints.category.confidence < AUTO_FILL_CONFIDENCE ? (
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
                     if (suggestedQuickAddCategory) setQuickAddCategory(suggestedQuickAddCategory);
                     if (suggestedQuickAddAccountId) setQuickAddAccountId(suggestedQuickAddAccountId);
+                    if (!suggestedQuickAddCategory) setQuickAddCategory(quickAddMlHints.category.value);
                     setQuickAddCategoryExplicit(false);
                     setQuickAddAccountExplicit(false);
                   }}
@@ -890,6 +1012,13 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }
 
   function renderSmsTracker(): React.JSX.Element {
+    function acceptPastedSuggestion(suggestion: OfflineParsedTransactionSuggestion): void {
+      if (addTransaction(suggestion.transaction)) {
+        setPastedSmsSuggestions((current) => current.filter((item) => item.transaction.id !== suggestion.transaction.id));
+        setSmsStatus(`${suggestion.transaction.merchant} added from your local suggestion.`);
+      }
+    }
+
     return (
       <ScrollView contentContainerStyle={[styles.pageContent, wide && styles.narrowPageContent]} keyboardShouldPersistTaps="handled">
         {renderPageTitle('Track from your bank SMS', 'Paste debit or credit alerts. We’ll turn them into organized transactions.')}
@@ -907,6 +1036,21 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             <Text style={styles.primaryButtonText}>{smsSyncing ? 'Syncing inbox…' : 'Sync Inbox SMS Now'}</Text>
           </Pressable>
           {smsMessage ? <InlineMessage message={smsMessage} tone={smsMessageTone} /> : null}
+          {smsSuggestions.map((suggestion) => (
+            <View key={suggestion.transaction.id} style={styles.quickAddSuggestion}>
+              <Text style={styles.quickAddSuggestionText}>
+                {suggestion.transaction.merchant} · {formatInr(suggestion.transaction.amount)} · {suggestion.transaction.category}
+                {suggestion.reasons.length ? ` · ${suggestion.reasons[0]}` : ''}
+              </Text>
+              <Text style={styles.suggestedBadge}>Suggested</Text>
+              <Pressable accessibilityRole="button" onPress={() => acceptSmsSuggestion(suggestion.transaction.id)} style={styles.quickAddSuggestionAction}>
+                <Text style={styles.quickAddSuggestionActionText}>Track</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => dismissSmsSuggestion(suggestion.transaction.id)} style={styles.quickAddSuggestionAction}>
+                <Text style={styles.quickAddSuggestionActionText}>Dismiss</Text>
+              </Pressable>
+            </View>
+          ))}
         </View>
         <View style={styles.card}>
           <SectionHeading title="Quick-fill a sample" subtitle="Tap a message to try the parser" />
@@ -935,6 +1079,25 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             {smsBusy ? <ActivityIndicator size="small" color={COLORS.green} /> : <MaterialCommunityIcons name="text-box-check-outline" size={18} color={COLORS.green} />}
             <Text style={styles.primaryButtonText}>{smsBusy ? 'Parsing messages…' : 'Parse & Track SMS'}</Text>
           </Pressable>
+          {pastedSmsSuggestions.map((suggestion) => (
+            <View key={suggestion.transaction.id} style={styles.quickAddSuggestion}>
+              <Text style={styles.quickAddSuggestionText}>
+                {suggestion.transaction.merchant} · {formatInr(suggestion.transaction.amount)} · {suggestion.transaction.category}
+                {suggestion.reasons.length ? ` · ${suggestion.reasons[0]}` : ''}
+              </Text>
+              <Text style={styles.suggestedBadge}>Suggested</Text>
+              <Pressable accessibilityRole="button" onPress={() => acceptPastedSuggestion(suggestion)} style={styles.quickAddSuggestionAction}>
+                <Text style={styles.quickAddSuggestionActionText}>Track</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setPastedSmsSuggestions((current) => current.filter((item) => item.transaction.id !== suggestion.transaction.id))}
+                style={styles.quickAddSuggestionAction}
+              >
+                <Text style={styles.quickAddSuggestionActionText}>Dismiss</Text>
+              </Pressable>
+            </View>
+          ))}
         </View>
 
         <View style={styles.infoCard}>
@@ -1017,6 +1180,29 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
               <Text style={styles.sampleReceiptText}>Try Sample Receipt OCR</Text>
             </Pressable>
             {billStatus ? <InlineMessage message={billStatus} tone={billStatus.startsWith('Could not') || billStatus.startsWith('Paste') ? 'error' : 'success'} /> : null}
+            {pendingReceipt ? (
+              <View style={styles.receiptSuggestion}>
+                <View style={styles.quickAddSuggestion}>
+                  <Text style={styles.quickAddSuggestionText}>
+                    {pendingReceipt.merchant} · {formatInr(pendingReceipt.total)} · {pendingReceipt.date}
+                  </Text>
+                  <Text style={styles.suggestedBadge}>Suggested</Text>
+                </View>
+                <Text style={styles.smallPrint}>
+                  {pendingReceipt.items.length} line items · Food {formatInr(pendingReceipt.items.filter((item) => item.group === 'Food').reduce((sum, item) => sum + item.amount, 0))}
+                  {' · '}Other {formatInr(pendingReceipt.items.filter((item) => item.group !== 'Food').reduce((sum, item) => sum + item.amount, 0))}
+                  {pendingReceipt.confidenceReasons?.length ? ` · ${pendingReceipt.confidenceReasons[0]}` : ''}
+                </Text>
+                <View style={styles.receiptSuggestionActions}>
+                  <Pressable accessibilityRole="button" onPress={() => setPendingReceipt(null)} style={styles.duplicateCancelButton}>
+                    <Text style={styles.duplicateCancelText}>Dismiss</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" onPress={() => { addReceipt(pendingReceipt); setPendingReceipt(null); }} style={styles.duplicateSaveButton}>
+                    <Text style={styles.duplicateSaveText}>Add receipt</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
             <Text style={styles.smallPrint}>No image or receipt text is sent to a server. Verify pasted OCR output and totals before saving.</Text>
           </View>
 
@@ -1024,7 +1210,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             <View style={styles.cardAccentIcon}><MaterialCommunityIcons name="pencil-outline" size={22} color={COLORS.green} /></View>
             <SectionHeading title="Manual entry" subtitle="Add an expense or income to a specific account." />
             <Text style={styles.fieldLabel}>TITLE / MERCHANT</Text>
-            <TextInput value={manualTitle} onChangeText={setManualTitle} placeholder="e.g. Monthly electricity bill" placeholderTextColor={COLORS.placeholder} style={styles.input} />
+            <TextInput value={manualTitle} onChangeText={handleManualTitleChange} placeholder="e.g. Monthly electricity bill" placeholderTextColor={COLORS.placeholder} style={styles.input} />
             <View style={styles.formRow}>
               <View style={styles.formHalf}>
                 <Text style={styles.fieldLabel}>AMOUNT (₹)</Text>
@@ -1041,6 +1227,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 <Pressable key={type} onPress={() => {
                   setManualType(type);
                   setManualCategory(type === 'Debit' ? 'Food & Dining' : 'Salary');
+                  setManualCategoryExplicit(false);
                   if (type === 'Credit') {
                     setManualSplitEnabled(false);
                     setManualSplits([]);
@@ -1129,11 +1316,31 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 <Text style={styles.fieldLabel}>CATEGORY</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.manualCategories}>
                   {manualCategories.map((category) => (
-                    <Pressable key={category} onPress={() => setManualCategory(category)} style={[styles.filterChip, manualCategory === category && styles.filterChipActive]}>
+                    <Pressable key={category} onPress={() => { setManualCategory(category); setManualCategoryExplicit(true); }} style={[styles.filterChip, manualCategory === category && styles.filterChipActive]}>
                       <Text style={[styles.filterText, manualCategory === category && styles.filterTextActive]}>{category}</Text>
                     </Pressable>
                   ))}
                 </ScrollView>
+                {manualTitle.trim() && (() => {
+                  const hint = getOfflineTransactionSuggestions(
+                    manualTitle,
+                    data.accounts,
+                    data.offlineLearning,
+                    { amount: Number(manualAmount.replace(/,/g, '')) || undefined },
+                  );
+                  return hint.category.confidence >= SUGGESTION_CONFIDENCE
+                    && hint.category.confidence < AUTO_FILL_CONFIDENCE
+                    && manualCategories.includes(hint.category.value) ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => { setManualCategory(hint.category.value); setManualCategoryExplicit(true); }}
+                      style={styles.quickAddSuggestion}
+                    >
+                      <Text style={styles.quickAddSuggestionText}>Suggested category: {hint.category.value}</Text>
+                      <Text style={styles.suggestedBadge}>Suggested</Text>
+                    </Pressable>
+                  ) : null;
+                })()}
               </>
             ) : null}
             <Text style={styles.fieldLabel}>ACCOUNT</Text>
@@ -1393,6 +1600,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 : ''}
             </Text>
             <Text style={styles.duplicateDialogHint}>You can cancel, or save this entry anyway.</Text>
+            {pendingDuplicate?.reason ? <Text style={styles.duplicateDialogHint}>{pendingDuplicate.reason}</Text> : null}
             <View style={styles.duplicateDialogActions}>
               <Pressable
                 accessibilityRole="button"
@@ -1622,6 +1830,9 @@ function createAppStyles(COLORS: ThemePalette) {
   quickAddChip: { paddingHorizontal: 9, paddingVertical: 6 },
   quickAddSuggestion: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: COLORS.greenSoft },
   quickAddSuggestionText: { flex: 1, minWidth: 150, color: COLORS.secondaryInk, fontSize: 9, lineHeight: 14 },
+  suggestedBadge: { color: COLORS.green, fontSize: 8, fontWeight: '900', letterSpacing: 0.6, textTransform: 'uppercase' },
+  receiptSuggestion: { gap: 8, padding: 10, borderWidth: 1, borderColor: COLORS.line, borderRadius: 12, backgroundColor: COLORS.subtleSurface },
+  receiptSuggestionActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
   quickAddSuggestionAction: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 8 },
   quickAddSuggestionActionText: { color: COLORS.green, fontSize: 9, fontWeight: '800' },
   quickAddNoteWrap: { minHeight: 38, borderWidth: 1, borderColor: COLORS.line, borderRadius: 10, paddingHorizontal: 10, justifyContent: 'center', backgroundColor: COLORS.subtleSurface },

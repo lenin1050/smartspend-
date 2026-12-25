@@ -8,6 +8,8 @@ import {
   CustomCategory,
   DEFAULT_ACCOUNT_ID,
   MerchantCategoryRule,
+  OfflineLearningWeights,
+  LearnedHintWeights,
   ReceiptBill,
   RecurrenceCadence,
   RecurringBill,
@@ -47,6 +49,12 @@ export function createEmptyAppData(): AppData {
     customTags: [],
     merchantRules: [],
     recurringBills: [],
+    offlineLearning: {
+      merchantTokens: {},
+      merchantOverrides: {},
+      timeBuckets: {},
+      amountBuckets: {},
+    },
     settings: {
       defaultAccountId: DEFAULT_ACCOUNT_ID,
       dailyReminderEnabled: false,
@@ -71,6 +79,28 @@ function finiteAmount(value: unknown): number {
 
 function nonEmpty(value: unknown, fallback = ''): string {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+}
+
+function normalizeLearnedWeightTable(value: unknown): OfflineLearningWeights[keyof OfflineLearningWeights] {
+  if (!isRecord(value)) return {};
+  const entries = Object.entries(value).slice(-160);
+  return Object.fromEntries(entries.flatMap(([key, rawWeights]) => {
+    if (!isRecord(rawWeights)) return [];
+    const normalizeWeights = (raw: unknown): Record<string, number> => {
+      if (!isRecord(raw)) return {};
+      return Object.fromEntries(Object.entries(raw)
+        .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]) && entry[1] > 0)
+        .slice(-12)
+        .map(([name, weight]) => [name.slice(0, 80), Math.min(20, weight)]));
+    };
+    const weights: LearnedHintWeights = {
+      categories: normalizeWeights(rawWeights.categories),
+      accounts: normalizeWeights(rawWeights.accounts),
+    };
+    return Object.keys(weights.categories).length || Object.keys(weights.accounts).length
+      ? [[key.slice(0, 100), weights]]
+      : [];
+  }));
 }
 
 function normalizeAccount(value: unknown): Account | null {
@@ -141,6 +171,12 @@ function normalizeReceipt(value: unknown, fallbackAccountId: string): ReceiptBil
     nonFoodSubtotal: typeof value.nonFoodSubtotal === 'number' ? value.nonFoodSubtotal : nonFoodSubtotal,
     total: finiteAmount(value.total),
     source: 'Bill Scan',
+    ...(typeof value.confidence === 'number' && Number.isFinite(value.confidence)
+      ? { confidence: Math.max(0, Math.min(1, value.confidence)) }
+      : {}),
+    ...(Array.isArray(value.confidenceReasons)
+      ? { confidenceReasons: value.confidenceReasons.filter((reason): reason is string => typeof reason === 'string').slice(0, 8) }
+      : {}),
   };
 }
 
@@ -317,6 +353,12 @@ export function normalizeAppData(value: unknown): AppData {
         .map((bill) => normalizeRecurringBill(bill, accountIds, defaultAccountId))
         .filter((bill): bill is RecurringBill => bill !== null)
       : [],
+    offlineLearning: {
+      merchantTokens: normalizeLearnedWeightTable(isRecord(source.offlineLearning) ? source.offlineLearning.merchantTokens : undefined),
+      merchantOverrides: normalizeLearnedWeightTable(isRecord(source.offlineLearning) ? source.offlineLearning.merchantOverrides : undefined),
+      timeBuckets: normalizeLearnedWeightTable(isRecord(source.offlineLearning) ? source.offlineLearning.timeBuckets : undefined),
+      amountBuckets: normalizeLearnedWeightTable(isRecord(source.offlineLearning) ? source.offlineLearning.amountBuckets : undefined),
+    },
     settings,
   };
 }
