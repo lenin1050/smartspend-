@@ -4,7 +4,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as MailComposer from 'expo-mail-composer';
 import * as Sharing from 'expo-sharing';
 import React, { useMemo, useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { useAppData } from '../context/AppDataContext';
 import {
@@ -91,6 +91,8 @@ export function FinanceTools({
   onClearAll: () => void;
 }): React.JSX.Element {
   const { mode, colors, setMode } = useTheme();
+  const { width } = useWindowDimensions();
+  const stackReportRecipient = width < 380;
   const styles = useFinanceStyles(colors);
   const { data, updateData, lockApp } = useAppData();
   const [notice, setNotice] = useState('');
@@ -760,6 +762,9 @@ export function FinanceTools({
 
   function renderAccounts(): React.JSX.Element {
     const spendableAccounts = data.accounts.filter((account) => account.group !== 'Cards');
+    const transferDestinations = data.accounts.filter((account) => account.id !== fromAccountId);
+    const canRecordTransfer = spendableAccounts.some((account) => account.id === fromAccountId)
+      && transferDestinations.some((account) => account.id === toAccountId);
     return (
       <>
         <View style={styles.card}>
@@ -816,14 +821,20 @@ export function FinanceTools({
             <>
           <Text style={styles.label}>FROM</Text>
           <Chips values={spendableAccounts.map((account) => account.id)} labels={spendableAccounts.map((account) => account.name)} selected={fromAccountId} onSelect={setFromAccountSelection} />
-          <Text style={styles.label}>TO</Text>
-          <Chips values={data.accounts.filter((account) => account.id !== fromAccountId).map((account) => account.id)} labels={data.accounts.filter((account) => account.id !== fromAccountId).map((account) => account.name)} selected={toAccountId} onSelect={setToAccountId} />
+          {transferDestinations.length ? (
+            <>
+              <Text style={styles.label}>TO</Text>
+              <Chips values={transferDestinations.map((account) => account.id)} labels={transferDestinations.map((account) => account.name)} selected={toAccountId} onSelect={setToAccountId} />
+            </>
+          ) : (
+            <Text style={[styles.muted, styles.emptyState]}>Add another account above to enable self-transfers.</Text>
+          )}
           <View style={styles.row}>
             <TextInput value={transferAmount} onChangeText={setTransferAmount} keyboardType="decimal-pad" placeholder="Amount (₹)" style={[styles.input, styles.half]} />
             <TextInput value={transferDate} onChangeText={setTransferDate} placeholder="YYYY-MM-DD" style={[styles.input, styles.half]} />
           </View>
           <TextInput value={transferNotes} onChangeText={setTransferNotes} placeholder="Notes (optional)" style={styles.input} />
-          <Action label="Record transfer" onPress={transferBetweenAccounts} />
+          <Action label="Record transfer" onPress={transferBetweenAccounts} disabled={!canRecordTransfer} />
           {data.transfers.slice(0, 5).map((transfer) => (
             <Text key={transfer.id} style={styles.muted}>{data.accounts.find((account) => account.id === transfer.fromAccountId)?.name} → {data.accounts.find((account) => account.id === transfer.toAccountId)?.name} · {formatInr(transfer.amount)} · {transfer.date}</Text>
           ))}
@@ -1413,7 +1424,7 @@ export function FinanceTools({
                 : <Text style={styles.muted}>Create a savings goal in Accounts to include its progress.</Text>}
             </View>
             <Text style={styles.label}>RECIPIENT EMAIL (OPTIONAL)</Text>
-            <View style={styles.row}>
+            <View style={[styles.row, stackReportRecipient && styles.reportRecipientStack]}>
               <TextInput
                 accessibilityLabel="Monthly report recipient email"
                 value={data.settings.monthlyReportEmail}
@@ -1428,7 +1439,7 @@ export function FinanceTools({
                 autoCapitalize="none"
                 autoCorrect={false}
                 placeholder="name@example.com"
-                style={[styles.input, styles.half]}
+                style={stackReportRecipient ? styles.input : [styles.input, styles.half]}
               />
               <Action label="Save email" onPress={saveReportEmail} />
             </View>
@@ -1717,10 +1728,10 @@ function DisclosureToggle({
   );
 }
 
-function Action({ label, onPress, danger = false }: { label: string; onPress: () => void; danger?: boolean }): React.JSX.Element {
+function Action({ label, onPress, danger = false, disabled = false }: { label: string; onPress: () => void; danger?: boolean; disabled?: boolean }): React.JSX.Element {
   const { colors } = useTheme();
   const styles = useFinanceStyles(colors);
-  return <Pressable onPress={onPress} style={[styles.action, danger && styles.actionDanger]}><Text style={[styles.actionText, danger && styles.actionDangerText]}>{label}</Text></Pressable>;
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.action, danger && styles.actionDanger, disabled && styles.actionDisabled]}><Text style={[styles.actionText, danger && styles.actionDangerText]}>{label}</Text></Pressable>;
 }
 
 function Chips<T extends string>({
@@ -1812,6 +1823,7 @@ function createFinanceStyles(colors: ThemePalette) {
   reportLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   reportBudget: { gap: 2 },
   reportAttachmentToggle: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 40, paddingHorizontal: 4 },
+  reportRecipientStack: { flexDirection: 'column', alignItems: 'stretch' },
   checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, borderColor: BORDER, alignItems: 'center', justifyContent: 'center' },
   checkboxChecked: { backgroundColor: GREEN_STRONG, borderColor: GREEN_STRONG },
   reportSentLabel: { color: colors.income, fontSize: 11, fontWeight: '800', textAlign: 'center' },
@@ -1862,6 +1874,7 @@ function createFinanceStyles(colors: ThemePalette) {
   input: { minHeight: 44, borderWidth: 1, borderColor: BORDER, borderRadius: 11, paddingHorizontal: 12, paddingVertical: 10, color: INK, fontSize: 13, backgroundColor: SUBTLE_SURFACE },
   label: { color: MUTED, fontSize: 10, fontWeight: '800', letterSpacing: 0.8 },
   action: { minHeight: 44, paddingHorizontal: 15, borderRadius: 11, borderWidth: 1, borderColor: BORDER, backgroundColor: SUBTLE_SURFACE, alignItems: 'center', justifyContent: 'center' },
+  actionDisabled: { opacity: 0.45 },
   actionText: { color: INK, fontSize: 12, fontWeight: '800' },
   actionDanger: { backgroundColor: DANGER_SOFT },
   actionDangerText: { color: DANGER },

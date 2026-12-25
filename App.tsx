@@ -80,14 +80,14 @@ Chocolate brownie ₹180.00
 Reusable coffee cup ₹450.00
 Grand Total ₹1,260.00`;
 
-const NAV_ITEMS: Array<{ key: TabKey; label: string; icon: keyof typeof MaterialCommunityIcons.glyphMap; href: TabHref }> = [
-  { key: 'dashboard', label: 'Overview', icon: 'view-dashboard-outline', href: '/(tabs)/dashboard' },
-  { key: 'transactions', label: 'Transactions', icon: 'format-list-bulleted', href: '/(tabs)/transactions' },
-  { key: 'stats', label: 'Stats', icon: 'chart-donut', href: '/(tabs)/stats' },
-  { key: 'sms', label: 'SMS Tracker', icon: 'message-text-outline', href: '/(tabs)/sms' },
-  { key: 'bills', label: 'Bills & Entry', icon: 'receipt-text-outline', href: '/(tabs)/bills' },
-  { key: 'coach', label: 'AI Coach', icon: 'star-outline', href: '/(tabs)/coach' },
-  { key: 'more', label: 'More', icon: 'dots-horizontal-circle-outline', href: '/(tabs)/more' },
+const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: keyof typeof MaterialCommunityIcons.glyphMap; href: TabHref }> = [
+  { key: 'dashboard', label: 'Overview', shortLabel: 'Home', icon: 'view-dashboard-outline', href: '/(tabs)/dashboard' },
+  { key: 'transactions', label: 'Transactions', shortLabel: 'Ledger', icon: 'format-list-bulleted', href: '/(tabs)/transactions' },
+  { key: 'stats', label: 'Stats', shortLabel: 'Stats', icon: 'chart-donut', href: '/(tabs)/stats' },
+  { key: 'sms', label: 'SMS Tracker', shortLabel: 'SMS', icon: 'message-text-outline', href: '/(tabs)/sms' },
+  { key: 'bills', label: 'Bills & Entry', shortLabel: 'Bills', icon: 'receipt-text-outline', href: '/(tabs)/bills' },
+  { key: 'coach', label: 'AI Coach', shortLabel: 'Coach', icon: 'star-outline', href: '/(tabs)/coach' },
+  { key: 'more', label: 'More', shortLabel: 'More', icon: 'dots-horizontal-circle-outline', href: '/(tabs)/more' },
 ];
 
 function todayString(): string {
@@ -1367,7 +1367,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                 <View style={[styles.navIconWrap, selected && styles.navIconSelected]}>
                   <MaterialCommunityIcons name={item.icon} size={20} color={selected ? COLORS.green : COLORS.muted} />
                 </View>
-                <Text numberOfLines={1} style={[styles.navLabel, selected && styles.navLabelSelected]}>{item.label}</Text>
+                <Text numberOfLines={1} style={[styles.navLabel, selected && styles.navLabelSelected]}>{width < 360 ? item.shortLabel : item.label}</Text>
               </Pressable>
             );
           })}
