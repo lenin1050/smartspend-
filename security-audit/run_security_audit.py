@@ -256,7 +256,7 @@ def discover_endpoints() -> list[dict[str, str]]:
         "dashboard.tsx": ("Overview", "Local UI route; no backend API"),
         "sms.tsx": ("SMS Tracker", "Local UI route; Android inbox permission bridge"),
         "bills.tsx": ("Bills & Entry", "Local UI route; pasted OCR text is parsed locally"),
-        "coach.tsx": ("AI Coach", "Local UI route; offline analytics"),
+        "coach.tsx": ("Smart Coach", "Local UI route; offline analytics"),
     }
     if app_routes.exists():
         for path in sorted(app_routes.rglob("*.tsx")):

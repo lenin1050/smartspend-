@@ -23,7 +23,7 @@ import { createDemoData } from './src/data/demoData';
 import { useAppData } from './src/context/AppDataContext';
 import { FinanceTools, FinanceToolScreen, FinanceToolTarget } from './src/components/FinanceTools';
 import {
-  answerFinanceQuestion,
+  answerLocalCoachQuestion,
   createSmsTransaction,
   formatInr,
   makeTransaction,
@@ -36,6 +36,7 @@ import { getPreviousMonth } from './src/services/monthlyReport';
 import { getSmartFinancialInsights } from './src/services/smartInsights';
 import {
   AUTO_FILL_CONFIDENCE,
+  getOfflineActionableInsights,
   getOfflineTransactionSuggestions,
   recordOfflineLearningForTransactions,
   SUGGESTION_CONFIDENCE,
@@ -72,11 +73,10 @@ const SAMPLE_SMS = [
 ];
 
 const QUICK_PROMPTS = [
-  'Compare this week with last week',
-  'Show my top spending categories',
-  'How can I save against my budgets?',
-  'Where am I wasting money?',
-  'Give me a month-end summary',
+  'Where am I overspending?',
+  'How much can I spend today?',
+  'Upcoming bills',
+  'Savings goal ETA',
 ];
 
 const SAMPLE_RECEIPT_OCR = `The Corner Cafe
@@ -93,7 +93,7 @@ const NAV_ITEMS: Array<{ key: TabKey; label: string; shortLabel: string; icon: k
   { key: 'stats', label: 'Stats', shortLabel: 'Stats', icon: 'chart-donut', href: '/(tabs)/stats' },
   { key: 'sms', label: 'SMS Tracker', shortLabel: 'SMS', icon: 'message-text-outline', href: '/(tabs)/sms' },
   { key: 'bills', label: 'Bills & Entry', shortLabel: 'Bills', icon: 'receipt-text-outline', href: '/(tabs)/bills' },
-  { key: 'coach', label: 'AI Coach', shortLabel: 'Coach', icon: 'star-outline', href: '/(tabs)/coach' },
+  { key: 'coach', label: 'Smart Coach', shortLabel: 'Coach', icon: 'chart-timeline-variant', href: '/(tabs)/coach' },
   { key: 'more', label: 'More', shortLabel: 'More', icon: 'dots-horizontal-circle-outline', href: '/(tabs)/more' },
 ];
 
@@ -220,6 +220,10 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   const dailySafeToSpend = useMemo(
     () => getSmartFinancialInsights(data.transactions, data.budgets).dailySafeToSpend,
     [data.transactions, data.budgets],
+  );
+  const coachInsights = useMemo(
+    () => getOfflineActionableInsights(data.transactions, data.budgets, data.recurringBills, data.savingsGoals),
+    [data.transactions, data.budgets, data.recurringBills, data.savingsGoals],
   );
 
   const quickAddCategoryOptions = useMemo(
@@ -689,22 +693,16 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }
 
   const [chatInput, setChatInput] = useState('');
-  const [chatBusy, setChatBusy] = useState(false);
-
-  async function sendChat(text = chatInput): Promise<void> {
+  function sendChat(text = chatInput): void {
     const question = text.trim();
-    if (!question || chatBusy) return;
+    if (!question) return;
     setChatInput('');
     const userMessage = newMessage('user', question);
-    updateData((current) => ({ ...current, chatHistory: [...current.chatHistory, userMessage] }));
-    setChatBusy(true);
-    try {
-      const result = await answerFinanceQuestion(question, data.transactions, data.budgets);
-      const answer = newMessage('assistant', result.answer);
-      updateData((current) => ({ ...current, chatHistory: [...current.chatHistory, answer] }));
-    } finally {
-      setChatBusy(false);
-    }
+    const answerMessage = newMessage('assistant', answerLocalCoachQuestion(question, data));
+    updateData((current) => ({
+      ...current,
+      chatHistory: [...current.chatHistory, userMessage, answerMessage],
+    }));
   }
 
   function toggleWasteful(id: string): void {
@@ -1415,10 +1413,96 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }
 
   function renderCoach(): React.JSX.Element {
+    const localDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    const forecastMonth = new Date(`${coachInsights.forecast.month}-01T12:00:00`).toLocaleDateString('en-IN', {
+      month: 'long',
+      year: 'numeric',
+    });
+    const coachCards = [
+      {
+        key: 'daily',
+        icon: 'wallet-outline' as const,
+        title: 'Safe daily spend',
+        value: coachInsights.safeDailyToMonthEnd === null ? 'Set a budget' : formatInr(coachInsights.safeDailyToMonthEnd),
+        detail: coachInsights.safeDailyToMonthEnd === null
+          ? 'Add a monthly or category cap to calculate an allowance.'
+          : `Daily amount through ${forecastMonth}, based on remaining budget.`,
+      },
+      {
+        key: 'forecast',
+        icon: 'chart-line' as const,
+        title: 'Month-end projection',
+        value: formatInr(coachInsights.forecast.predictedMonthEnd),
+        detail: `${formatInr(coachInsights.forecast.spentToDate)} tracked · ${coachInsights.forecast.daysElapsed}/${coachInsights.forecast.daysInMonth} days elapsed.`,
+      },
+      {
+        key: 'shifts',
+        icon: 'chart-timeline-variant' as const,
+        title: 'Category shifts',
+        value: coachInsights.categoryShifts.length
+          ? `${coachInsights.categoryShifts[0].category} ${coachInsights.categoryShifts[0].changePercent >= 0 ? '+' : ''}${Math.round(coachInsights.categoryShifts[0].changePercent)}%`
+          : 'No comparison yet',
+        detail: coachInsights.categoryShifts.length
+          ? coachInsights.categoryShifts.slice(1).map((shift) => `${shift.category} ${shift.changePercent >= 0 ? '+' : ''}${Math.round(shift.changePercent)}%`).join(' · ')
+          : 'Log expenses across two months to see changes.',
+      },
+      {
+        key: 'anomalies',
+        icon: 'alert-circle-outline' as const,
+        title: 'Unusual spend',
+        value: coachInsights.anomalies.length
+          ? `${coachInsights.anomalies.length} pattern${coachInsights.anomalies.length === 1 ? '' : 's'}`
+          : 'No spikes found',
+        detail: coachInsights.anomalies.slice(0, 2).map((item) => `${item.transaction.merchant} ${formatInr(item.transaction.amount)} vs ${formatInr(item.median)} typical`).join(' · ')
+          || 'Needs enough category history for comparison.',
+      },
+      {
+        key: 'bills',
+        icon: 'calendar-clock' as const,
+        title: 'Recurring bill drift',
+        value: coachInsights.recurringAlerts.length
+          ? `${coachInsights.recurringAlerts.length} alert${coachInsights.recurringAlerts.length === 1 ? '' : 's'}`
+          : data.recurringBills.length ? 'No drift detected' : 'Add recurring bills',
+        detail: coachInsights.recurringAlerts[0]?.message
+          ?? (data.recurringBills.length ? 'No missed or higher-than-usual charges found.' : 'Saved recurring bills help flag missed or increased charges.'),
+      },
+      {
+        key: 'goals',
+        icon: 'flag-checkered' as const,
+        title: 'Savings goal ETA',
+        value: coachInsights.goalEtas.length
+          ? `${coachInsights.goalEtas[0].monthsRemaining} month${coachInsights.goalEtas[0].monthsRemaining === 1 ? '' : 's'}`
+          : 'Needs more history',
+        detail: coachInsights.goalEtas.length
+          ? `${coachInsights.goalEtas[0].title} · around ${localDate(coachInsights.goalEtas[0].projectedDate)}`
+          : data.savingsGoals.length ? 'A positive recent net surplus is needed for an ETA.' : 'Add a savings goal in Accounts to track its ETA.',
+      },
+    ];
     return (
       <KeyboardAvoidingView style={styles.chatPage} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[styles.chatInner, wide && styles.chatInnerWide]}>
-          {renderPageTitle('Your personal finance coach', 'Ask a question. Get practical guidance based on your tracked spending.')}
+          {renderPageTitle('Smart Coach', 'On-device · Private · Based on your saved finance records.')}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.coachInsightStrip}
+            accessibilityLabel="Local financial insights"
+          >
+            {coachCards.map((card) => (
+              <View key={card.key} style={styles.coachInsightCard}>
+                <View style={styles.coachInsightHeader}>
+                  <MaterialCommunityIcons name={card.icon} size={16} color={COLORS.redInk} />
+                  <Text style={styles.coachInsightTitle}>{card.title}</Text>
+                </View>
+                <Text numberOfLines={1} style={styles.coachInsightValue}>{card.value}</Text>
+                <Text numberOfLines={3} style={styles.coachInsightDetail}>{card.detail}</Text>
+              </View>
+            ))}
+          </ScrollView>
           <View style={styles.chatCard}>
             <ScrollView
               ref={chatScrollRef}
@@ -1428,24 +1512,18 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             >
               {data.chatHistory.length === 0 ? (
                 <View style={styles.chatWelcome}>
-                  <View style={styles.coachAvatar}><MaterialCommunityIcons name="star-outline" size={24} color={COLORS.green} /></View>
-                  <Text style={styles.chatWelcomeTitle}>A little more clarity goes a long way.</Text>
-                  <Text style={styles.chatWelcomeText}>Ask about your spending, find patterns, or make a plan that feels doable.</Text>
+                  <View style={styles.coachAvatar}><MaterialCommunityIcons name="chart-timeline-variant" size={24} color={COLORS.green} /></View>
+                  <Text style={styles.chatWelcomeTitle}>Clear answers from your local records.</Text>
+                  <Text style={styles.chatWelcomeText}>Choose a prompt or ask about budgets, spending patterns, bills, and goals.</Text>
                 </View>
               ) : data.chatHistory.map((message) => (
                 <View key={message.id} style={[styles.messageRow, message.role === 'user' && styles.userMessageRow]}>
-                  {message.role === 'assistant' ? <View style={styles.messageAvatar}><MaterialCommunityIcons name="star-outline" size={14} color={COLORS.green} /></View> : null}
+                  {message.role === 'assistant' ? <View style={styles.messageAvatar}><MaterialCommunityIcons name="chart-timeline-variant" size={14} color={COLORS.green} /></View> : null}
                   <View style={[styles.messageBubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>
                     <Text style={[styles.messageText, message.role === 'user' && styles.userMessageText]}>{message.text}</Text>
                   </View>
                 </View>
               ))}
-              {chatBusy ? (
-                <View style={styles.typingRow}>
-                  <View style={styles.messageAvatar}><MaterialCommunityIcons name="star-outline" size={14} color={COLORS.green} /></View>
-                  <View style={styles.typingBubble}><ActivityIndicator size="small" color={COLORS.green} /><Text style={styles.typingText}>Thinking through your spending…</Text></View>
-                </View>
-              ) : null}
               {!data.transactions.length ? (
                 <View style={styles.chatContextNote}>
                   <MaterialCommunityIcons name="information-outline" size={15} color={COLORS.blueInk} />
@@ -1456,7 +1534,7 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             <View style={styles.chatComposer}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRow}>
                 {QUICK_PROMPTS.map((prompt) => (
-                  <Pressable key={prompt} disabled={chatBusy} onPress={() => { void sendChat(prompt); }} style={styles.promptChip}>
+                  <Pressable key={prompt} onPress={() => sendChat(prompt)} style={styles.promptChip}>
                     <Text style={styles.promptText}>{prompt}</Text>
                   </Pressable>
                 ))}
@@ -1472,11 +1550,11 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                   onSubmitEditing={() => { void sendChat(); }}
                   returnKeyType="send"
                 />
-                <Pressable disabled={chatBusy || !chatInput.trim()} onPress={() => { void sendChat(); }} style={[styles.sendButton, (!chatInput.trim() || chatBusy) && styles.sendDisabled]}>
+                <Pressable disabled={!chatInput.trim()} onPress={() => sendChat()} style={[styles.sendButton, !chatInput.trim() && styles.sendDisabled]}>
                   <MaterialCommunityIcons name="arrow-up" size={21} color={COLORS.surface} />
                 </Pressable>
               </View>
-              <Text style={styles.chatDisclaimer}>AI guidance is informational, not professional financial advice. Your chat stays on this device.</Text>
+              <Text style={styles.chatDisclaimer}>Rule-based answers use only your on-device records. They are informational, not financial advice.</Text>
             </View>
           </View>
         </View>
@@ -1983,6 +2061,12 @@ function createAppStyles(COLORS: ThemePalette) {
   chatPage: { flex: 1 },
   chatInner: { flex: 1, paddingHorizontal: 16, paddingTop: 22, paddingBottom: 9 },
   chatInnerWide: { width: '100%', maxWidth: 900, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 25 },
+  coachInsightStrip: { gap: 9, paddingBottom: 11 },
+  coachInsightCard: { width: 224, minHeight: 112, padding: 11, gap: 5, borderWidth: 1, borderColor: COLORS.line, borderTopWidth: 2, borderTopColor: COLORS.greenStrong, borderRadius: 13, backgroundColor: COLORS.surface },
+  coachInsightHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  coachInsightTitle: { flex: 1, color: COLORS.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
+  coachInsightValue: { color: COLORS.ink, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  coachInsightDetail: { color: COLORS.secondaryInk, fontSize: 9, lineHeight: 13 },
   chatCard: { flex: 1, minHeight: 200, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.line, borderRadius: 18, overflow: 'hidden', shadowColor: COLORS.green, shadowOpacity: 0.04, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   chatMessages: { flex: 1 },
   chatMessageContent: { padding: 15, gap: 12 },

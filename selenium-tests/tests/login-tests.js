@@ -154,10 +154,10 @@ function sourceChecks() {
   const appConfig = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
   const checks = [
     ['WEB-E2E-001', 'Overview dashboard', 'Dashboard renders monthly total and recent transaction summary.', () => /TOTAL SPENT THIS MONTH/.test(app) && /Recent transactions/.test(app)],
-    ['WEB-E2E-002', 'Navigation', 'Primary navigation exposes Overview, Transactions, Stats, SMS, Bills, AI Coach, and More.', () => ['Overview', 'Transactions', 'Stats', 'SMS Tracker', 'Bills & Entry', 'AI Coach', 'More'].every((name) => app.includes(name)) && ["href: '/(tabs)/transactions'", "href: '/(tabs)/stats'"].every((href) => app.includes(href))],
+    ['WEB-E2E-002', 'Navigation', 'Primary navigation exposes Overview, Transactions, Stats, SMS, Bills, Smart Coach, and More.', () => ['Overview', 'Transactions', 'Stats', 'SMS Tracker', 'Bills & Entry', 'Smart Coach', 'More'].every((name) => app.includes(name)) && ["href: '/(tabs)/transactions'", "href: '/(tabs)/stats'"].every((href) => app.includes(href))],
     ['WEB-E2E-003', 'SMS Tracker', 'SMS paste form and parse action are present.', () => /Paste one or more bank transaction SMS messages/.test(app) && /Parse & Track SMS/.test(app)],
     ['WEB-E2E-004', 'Bills & Entry', 'On-device receipt text parsing and amount validation are present.', () => /parseReceiptInput/.test(app) && /No receipt total or line items/.test(service)],
-    ['WEB-E2E-005', 'AI Coach', 'Local coach exposes forecast, Naive Bayes, and anomaly insights.', () => /Linear-regression month-end estimate/.test(service) && /Naive Bayes category leaders/.test(service) && /Z > 2/.test(service)],
+    ['WEB-E2E-005', 'Smart Coach', 'The local coach uses explicit finance intents and actionable offline insight data.', () => /answerLocalCoachQuestion/.test(service) && /getOfflineActionableInsights/.test(service) && /Upcoming saved bills/.test(service)],
     ['WEB-E2E-006', 'Offline resilience', 'Core expense services do not call an external API.', () => !/https?:\/\//.test(service) && !/fetch\s*\(/.test(service)],
     ['WEB-E2E-007', 'Form validation', 'Manual expense form rejects blank merchant and invalid amount.', () => /Enter a merchant or bill title/.test(app) && /Enter an amount greater than/.test(app)],
     ['WEB-E2E-008', 'Encrypted persistence', 'Native and web app data use protected keys, migrate legacy records, and avoid overwriting data after decryption errors.', () => /loadAppData\(\)/.test(context) && /saveAppData\(data\)/.test(context) && storage.includes('encryptStorageData(JSON.stringify(data))') && /normalizeAppData\(parsed\)/.test(storage) && /if \(!isEncrypted\) await saveAppData\(appData\)/.test(storage) && nativeCipher.includes('SecureStore.setItemAsync') && webCipher.includes('generateKey') && webCipher.includes('false,') && /if \(!hydrated \|\| !storageAvailable\) return/.test(context)],
@@ -400,18 +400,16 @@ async function browserChecks() {
       await waitForText('Enter a merchant or bill title');
       return 'Empty manual form was rejected with an actionable message.';
     });
-    await check('WEB-BROWSER-008', 'AI Coach', 'Navigate to the offline finance coach', 'At least one transaction is saved.', 'Open AI Coach.', 'Coach page and quick prompts render.', async () => {
-      await clickText('AI Coach');
-      await waitForText('Your personal finance coach');
-      await waitForText('Give me a month-end summary');
-      return 'Coach page and month-end prompt rendered.';
+    await check('WEB-BROWSER-008', 'Smart Coach', 'Navigate to the private offline finance coach', 'At least one transaction is saved.', 'Open Smart Coach.', 'Coach page and local privacy subtitle render.', async () => {
+      await clickText('Smart Coach');
+      await waitForText('On-device · Private');
+      await waitForText('Safe daily spend');
+      return 'Smart Coach insight cards rendered.';
     });
-    await check('WEB-BROWSER-009', 'AI Coach analytics', 'Request month-end summary and anomaly analysis', 'Coach page is open with tracked transactions.', 'Select Give me a month-end summary.', 'Local response includes forecast, category leaders and anomaly summary.', async () => {
-      await clickText('Give me a month-end summary');
-      await waitForText('Linear-regression month-end estimate');
-      await waitForText('Naive Bayes category leaders');
-      await waitForText('Unusual high spends');
-      return 'On-device analytics appeared in the coach answer.';
+    await check('WEB-BROWSER-009', 'Smart Coach Q&A', 'Ask a prompt matched by local finance rules', 'Smart Coach is open with tracked transactions.', 'Select Upcoming bills.', 'A local answer lists saved upcoming bills or an empty state.', async () => {
+      await clickText('Upcoming bills');
+      await waitForText('No active recurring bills are saved');
+      return 'Local recurring-bill answer rendered.';
     });
     await check('WEB-BROWSER-010', 'Offline resilience', 'Verify no cloud finance endpoint is referenced', 'The offline finance bundle is loaded.', 'Inspect loaded app scripts and service source contract.', 'No external API endpoint or fetch call is present in the finance service.', async () => {
       const appText = await driver.findElement(By.css('body')).getText();

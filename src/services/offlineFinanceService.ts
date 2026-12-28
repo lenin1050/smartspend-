@@ -1,6 +1,5 @@
 import {
   AppData,
-  BudgetCap,
   Category,
   ParsedSms,
   ReceiptBill,
@@ -11,10 +10,9 @@ import {
 } from '../types';
 import { categoryFromMerchantRules } from './financeData';
 import {
-  detectSpendingAnomalies,
   estimateSmsConfidence,
   extractAmountConfidence,
-  forecastMonthEndSpending,
+  getOfflineActionableInsights,
   getOfflineTransactionSuggestions,
   normalizeTransactionText,
   parseReceiptOcrText,
@@ -205,100 +203,111 @@ export function parseReceiptText(
   };
 }
 
-export async function answerFinanceQuestion(
+export function answerLocalCoachQuestion(
   question: string,
-  transactions: Transaction[],
-  budgets: BudgetCap[] = [],
-): Promise<{ answer: string }> {
-  return { answer: localFinanceAnswer(question, transactions, budgets) };
-}
-
-export function localFinanceAnswer(question: string, transactions: Transaction[], budgets: BudgetCap[] = []): string {
-  const debit = transactions.filter((item) => item.type === 'Debit');
-  const spent = debit.reduce((sum, item) => sum + item.amount, 0);
-  const food = debit
-    .filter((item) => item.category === 'Food & Dining' || item.category === 'Groceries')
-    .reduce((sum, item) => sum + item.amount, 0);
-  const wasteful = debit.filter((item) => item.isWasteful);
-  const wastefulTotal = wasteful.reduce((sum, item) => sum + item.amount, 0);
-  const value = question.toLowerCase();
-  const todayDate = new Date();
-  const todayKey = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}-${String(todayDate.getDate()).padStart(2, '0')}`;
-  const todayMidnight = new Date(`${todayKey}T00:00:00`).getTime();
-  const currentWeekStart = todayMidnight - 6 * 24 * 60 * 60 * 1000;
-  const previousWeekStart = currentWeekStart - 7 * 24 * 60 * 60 * 1000;
-  const currentWeekSpend = debit.reduce((sum, item) => {
-    const time = new Date(`${item.date.slice(0, 10)}T00:00:00`).getTime();
-    return time >= currentWeekStart && time <= todayMidnight ? sum + item.amount : sum;
-  }, 0);
-  const previousWeekSpend = debit.reduce((sum, item) => {
-    const time = new Date(`${item.date.slice(0, 10)}T00:00:00`).getTime();
-    return time >= previousWeekStart && time < currentWeekStart ? sum + item.amount : sum;
-  }, 0);
-  const monthKey = todayKey.slice(0, 7);
-  const activeBudgets = budgets.filter((budget) => budget.month === monthKey);
-  const forecast = forecastMonthEndSpending(transactions);
-  const predictedCategories = new Map<string, number>();
-  for (const transaction of debit) {
-    const prediction = predictExpenseCategory(`${transaction.merchant} ${transaction.notes} ${transaction.category}`);
-    predictedCategories.set(
-      prediction.label,
-      (predictedCategories.get(prediction.label) ?? 0) + transaction.amount * prediction.confidence,
-    );
+  data: Pick<AppData, 'transactions' | 'budgets' | 'recurringBills' | 'savingsGoals'>,
+): string {
+  const now = new Date();
+  const todayKey = today();
+  const month = todayKey.slice(0, 7);
+  const monthExpenses = data.transactions.filter(
+    (transaction) => transaction.type === 'Debit' && transaction.date.slice(0, 7) === month,
+  );
+  const insights = getOfflineActionableInsights(
+    data.transactions,
+    data.budgets,
+    data.recurringBills,
+    data.savingsGoals,
+    now,
+  );
+  const normalizedQuestion = question.toLowerCase().replace(/[^a-z0-9 ]/g, ' ');
+  const categoryTotals = new Map<string, number>();
+  for (const transaction of monthExpenses) {
+    categoryTotals.set(transaction.category, (categoryTotals.get(transaction.category) ?? 0) + transaction.amount);
   }
-  const topPredictedCategories = [...predictedCategories.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const anomalies = detectSpendingAnomalies(transactions);
-  const insights = [
-    `Linear-regression month-end estimate for ${forecast.month}: ${formatInr(forecast.predictedMonthEnd)} (tracked so far: ${formatInr(forecast.spentToDate)}).`,
-    topPredictedCategories.length
-      ? `Naive Bayes category leaders: ${topPredictedCategories.map(([category, amount]) => `${category} (${formatInr(amount)})`).join(', ')}.`
-      : 'Naive Bayes category leaders: not enough debit data yet.',
-    anomalies.length
-      ? `Unusual high spends (Z > 2): ${anomalies.slice(0, 3).map(({ transaction, zScore }) => `${transaction.merchant} ${formatInr(transaction.amount)} (Z=${zScore.toFixed(2)})`).join('; ')}.`
-      : 'Unusual high spends (Z > 2): none detected in the available debit history.',
-  ].join('\n');
-  let answer: string;
+  const topCategories = [...categoryTotals.entries()].sort((left, right) => right[1] - left[1]);
 
-  if (/week|week-over-week|compare.*(week|period)/.test(value)) {
-    const change = previousWeekSpend > 0
-      ? `${Math.abs(Math.round(((currentWeekSpend - previousWeekSpend) / previousWeekSpend) * 100))}% ${currentWeekSpend > previousWeekSpend ? 'higher' : 'lower'}`
-      : 'not comparable because there is no spending in the previous 7-day period';
-    answer = `You spent ${formatInr(currentWeekSpend)} in the last 7 days and ${formatInr(previousWeekSpend)} in the 7 days before that; spending is ${change}.`;
-  } else if (/budget|save.*(limit|cap)|cap/.test(value)) {
-    if (!activeBudgets.length) {
-      answer = 'You have no budget caps for this month yet. Add a total or category cap in Budgets & rules, then I can point out where a small reduction would help most.';
-    } else {
-      const progress = activeBudgets.map((budget) => {
-        const spentThisBudget = debit
-          .filter((item) => item.date.slice(0, 7) === monthKey && (!budget.category || item.category === budget.category))
-          .reduce((sum, item) => sum + item.amount, 0);
-        const label = budget.category ?? 'All categories';
-        const remaining = budget.amount - spentThisBudget;
-        return `${label}: ${formatInr(spentThisBudget)} of ${formatInr(budget.amount)}${remaining < 0 ? ` (${formatInr(Math.abs(remaining))} over)` : ` (${formatInr(remaining)} left)`}`;
-      });
-      answer = `Budget check for ${monthKey}: ${progress.join('; ')}. Focus reductions on categories closest to or above their cap.`;
+  if (/upcoming bill|bills?|due date|subscription/.test(normalizedQuestion)) {
+    const activeBills = data.recurringBills
+      .filter((bill) => bill.isActive)
+      .sort((left, right) => left.nextDueDate.localeCompare(right.nextDueDate));
+    if (!activeBills.length) return 'No active recurring bills are saved. Add one under Budgets & rules to see upcoming due dates.';
+    const listedBills = activeBills.slice(0, 4).map((bill) => `${bill.title}: ${formatInr(bill.amount)} · due ${bill.nextDueDate}`);
+    return `Upcoming saved bills:\n${listedBills.join('\n')}${activeBills.length > listedBills.length ? `\nAnd ${activeBills.length - listedBills.length} more.` : ''}`;
+  }
+
+  if (/savings goal|goal eta|goal progress|save toward/.test(normalizedQuestion)) {
+    if (!data.savingsGoals.length) return 'No savings goals are set yet. Create a goal in Accounts to track progress and estimate its completion.';
+    if (!insights.goalEtas.length) {
+      return 'I can’t estimate a goal date yet: recent local transactions don’t show a positive net surplus. Keep logging income and expenses, or add contributions to update goal progress.';
     }
-  } else if (/food|dining|eat|grocer/.test(value)) {
-    answer = `You spent ${formatInr(food)} on food and groceries across ${debit.filter((item) => item.category === 'Food & Dining' || item.category === 'Groceries').length} transactions. Total tracked spending is ${formatInr(spent)}.`;
-  } else if (/wast|avoid|cut|save|20%|reduce/.test(value)) {
-    const target = Math.round(spent * 0.2);
-    const names = wasteful.slice(0, 3).map((item) => item.merchant).join(', ');
-    answer = wasteful.length
-      ? `${formatInr(wastefulTotal)} is flagged as potentially avoidable across ${wasteful.length} transactions${names ? ` (${names})` : ''}. A 20% reduction in tracked spending would save about ${formatInr(target)}; start by setting a weekly delivery and shopping limit.`
-      : `No transactions are currently flagged as avoidable. A 20% reduction in tracked spending would save about ${formatInr(target)}; try setting weekly limits for dining and discretionary shopping.`;
-  } else if (/top|category|where.*spend|breakdown/.test(value)) {
-    const totals = new Map<string, number>();
-    for (const item of debit) totals.set(item.category, (totals.get(item.category) ?? 0) + item.amount);
-    const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
-    answer = top.length
-      ? `Your top spending categories are ${top.map(([category, amount]) => `${category} (${formatInr(amount)})`).join(', ')}. Total tracked spending is ${formatInr(spent)}.`
-      : 'There are no tracked expenses yet. Add transactions or load the demo data to get a useful spending breakdown.';
-  } else if (/month|summary|forecast|anomal|unusual|z-score/.test(value)) {
-    answer = `You have tracked ${formatInr(forecast.spentToDate)} in debits this month across ${debit.length} transactions. The regression estimate is ${formatInr(forecast.predictedMonthEnd)} by month end.`;
-  } else {
-    answer = `Your tracked debit spending is ${formatInr(spent)} across ${debit.length} transactions. ${wasteful.length} transactions (${formatInr(wastefulTotal)}) are flagged for review. Ask about a category, savings, or your month-end summary for more detail.`;
+    return `Estimated goal timelines from recent local net surplus:\n${insights.goalEtas.map((goal) => `${goal.title}: about ${goal.monthsRemaining} month${goal.monthsRemaining === 1 ? '' : 's'} (around ${goal.projectedDate}).`).join('\n')}`;
   }
-  return `${answer}\n\n${insights}`;
+
+  if (/how much.*spend|spend today|safe daily|daily allowance|safe to spend/.test(normalizedQuestion)) {
+    if (insights.safeDailyToMonthEnd === null) {
+      return 'There’s no active monthly budget to calculate a safe daily amount. Add a monthly or category cap in Budgets first.';
+    }
+    return `Your budget-based guide is ${formatInr(insights.safeDailyToMonthEnd)} per day through ${month}. It uses your remaining applicable budget divided by the calendar days left in the month.`;
+  }
+
+  if (/overspend|over spend|budget|cap|limit/.test(normalizedQuestion)) {
+    const currentBudgets = data.budgets.filter((budget) => budget.month === month && budget.amount > 0);
+    if (!currentBudgets.length) {
+      return topCategories.length
+        ? `No budgets are set for ${month}, so I can’t label spending as over cap. Your highest tracked categories are ${topCategories.slice(0, 3).map(([category, amount]) => `${category} (${formatInr(amount)})`).join(', ')}.`
+        : 'No current-month budget or expense history is available yet. Add a budget and log expenses to see where you are nearing a limit.';
+    }
+    const budgetProgress = currentBudgets.map((budget) => {
+      const spent = monthExpenses
+        .filter((transaction) => !budget.category || transaction.category === budget.category)
+        .reduce((sum, transaction) => sum + transaction.amount, 0);
+      return {
+        label: budget.category ?? 'All categories',
+        spent,
+        cap: budget.amount,
+        percent: spent / budget.amount * 100,
+      };
+    }).sort((left, right) => right.percent - left.percent);
+    const concerning = budgetProgress.filter((item) => item.percent >= 80);
+    if (!concerning.length) {
+      return `No current-month budget is at 80% yet. Highest progress: ${budgetProgress[0].label} at ${Math.round(budgetProgress[0].percent)}% (${formatInr(budgetProgress[0].spent)} of ${formatInr(budgetProgress[0].cap)}).`;
+    }
+    return `Closest or exceeded caps:\n${concerning.slice(0, 4).map((item) => `${item.label}: ${Math.round(item.percent)}% · ${formatInr(item.spent)} of ${formatInr(item.cap)}${item.percent >= 100 ? ' (over cap)' : ''}`).join('\n')}`;
+  }
+
+  if (/forecast|burn rate|month end|month-end|summary/.test(normalizedQuestion)) {
+    return `For ${insights.forecast.month}, tracked expenses are ${formatInr(insights.forecast.spentToDate)}. The local burn-rate projection is ${formatInr(insights.forecast.predictedMonthEnd)} by month-end.`;
+  }
+
+  if (/anomal|unusual|spike/.test(normalizedQuestion)) {
+    return insights.anomalies.length
+      ? `Unusual expenses compared with their category history:\n${insights.anomalies.slice(0, 3).map((item) => `${item.transaction.merchant} · ${item.transaction.category} · ${formatInr(item.transaction.amount)} (typical median ${formatInr(item.median)}).`).join('\n')}`
+      : 'No unusual spending spikes were detected against the available category history.';
+  }
+
+  if (/shift|change.*category|category.*change|compared.*last month/.test(normalizedQuestion)) {
+    return insights.categoryShifts.length
+      ? `Largest category changes versus last month:\n${insights.categoryShifts.map((item) => `${item.category}: ${item.changePercent >= 0 ? '+' : ''}${Math.round(item.changePercent)}% (${formatInr(item.currentAmount)} this month, ${formatInr(item.previousAmount)} last month).`).join('\n')}`
+      : 'There are no category changes to report yet. Log expenses in this and the previous month to compare them.';
+  }
+
+  if (/food|dining|eat|grocer/.test(normalizedQuestion)) {
+    const total = monthExpenses
+      .filter((transaction) => /food|dining|grocer/i.test(transaction.category))
+      .reduce((sum, transaction) => sum + transaction.amount, 0);
+    return `Tracked food and grocery spending for ${month} is ${formatInr(total)} across ${monthExpenses.filter((transaction) => /food|dining|grocer/i.test(transaction.category)).length} expenses.`;
+  }
+
+  if (/wast|avoidable|avoid|cut back/.test(normalizedQuestion)) {
+    const flagged = monthExpenses.filter((transaction) => transaction.isWasteful);
+    const amount = flagged.reduce((sum, transaction) => sum + transaction.amount, 0);
+    return flagged.length
+      ? `${formatInr(amount)} is currently flagged for review across ${flagged.length} expense${flagged.length === 1 ? '' : 's'} this month. Review the wasteful badges in Transactions for the recorded reasons.`
+      : 'No current-month expenses are flagged as potentially avoidable. You can mark an expense for review from Transactions.';
+  }
+
+  return 'I answer from your on-device records. Try asking about overspending, today’s safe spend, upcoming bills, savings goal ETA, category changes, unusual expenses, or a month-end summary.';
 }
 
 export function formatInr(amount: number): string {

@@ -127,7 +127,7 @@ async function appiumChecks() {
       ['MOB-DEVICE-002', 'SMS Tracker screen', 'SMS Tracker'],
       ['MOB-DEVICE-003', 'Inbox sync control', 'Sync Inbox SMS Now'],
       ['MOB-DEVICE-004', 'Bills text parser', 'Parse Receipt Text'],
-      ['MOB-DEVICE-005', 'Coach screen', 'Your personal finance coach'],
+      ['MOB-DEVICE-005', 'Smart Coach screen', 'On-device · Private'],
     ]) {
       const start = Date.now();
       const element = await driver.$(`android=new UiSelector().textContains("${selector}")`);
