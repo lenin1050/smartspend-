@@ -29,7 +29,7 @@ import {
   makeTransaction,
   parseSmsMessages,
   parseReceiptText,
-} from './src/services/geminiService';
+} from './src/services/offlineFinanceService';
 import { accountForSms, categoryFromMerchantRules, createEmptyAppData, findDuplicateTransaction, getAccountBalance } from './src/services/financeData';
 import { scoreRecentDuplicate } from './src/services/duplicateEntry';
 import { getPreviousMonth } from './src/services/monthlyReport';

@@ -63,7 +63,13 @@
       ],
       "expo-secure-store",
       "expo-sharing",
-      "expo-mail-composer"
+      "expo-mail-composer",
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ]
     ],
     "extra": {
       "router": {

@@ -21,7 +21,7 @@ import {
   predictExpenseCategory,
 } from './offlineMlEngine';
 
-const SAMPLE_RECEIPT_MERCHANT = 'The Corner Cafe';
+const SAMPLE_CAFE_NAME = 'The Corner Cafe';
 
 function today(): string {
   const date = new Date();
@@ -159,7 +159,7 @@ export function createSampleReceipt(accountId = DEFAULT_ACCOUNT_ID): ReceiptBill
   const nonFoodSubtotal = items.filter((item) => item.group !== 'Food').reduce((sum, item) => sum + item.amount, 0);
   return {
     id: makeId(),
-    merchant: SAMPLE_RECEIPT_MERCHANT,
+    merchant: SAMPLE_CAFE_NAME,
     date: today(),
     accountId,
     items,

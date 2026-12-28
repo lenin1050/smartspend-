@@ -144,7 +144,7 @@ function findRawNativeTextChildren() {
 function sourceChecks() {
   const app = fs.readFileSync(path.join(root, 'App.tsx'), 'utf8');
   const context = fs.readFileSync(path.join(root, 'src/context/AppDataContext.tsx'), 'utf8');
-  const service = fs.readFileSync(path.join(root, 'src/services/geminiService.ts'), 'utf8');
+  const service = fs.readFileSync(path.join(root, 'src/services/offlineFinanceService.ts'), 'utf8');
   const storage = fs.readFileSync(path.join(root, 'src/services/storage.ts'), 'utf8');
   const nativeCipher = fs.readFileSync(path.join(root, 'src/services/storageCipher.ts'), 'utf8');
   const webCipher = fs.readFileSync(path.join(root, 'src/services/storageCipher.web.ts'), 'utf8');
@@ -158,7 +158,7 @@ function sourceChecks() {
     ['WEB-E2E-003', 'SMS Tracker', 'SMS paste form and parse action are present.', () => /Paste one or more bank transaction SMS messages/.test(app) && /Parse & Track SMS/.test(app)],
     ['WEB-E2E-004', 'Bills & Entry', 'On-device receipt text parsing and amount validation are present.', () => /parseReceiptInput/.test(app) && /No receipt total or line items/.test(service)],
     ['WEB-E2E-005', 'AI Coach', 'Local coach exposes forecast, Naive Bayes, and anomaly insights.', () => /Linear-regression month-end estimate/.test(service) && /Naive Bayes category leaders/.test(service) && /Z > 2/.test(service)],
-    ['WEB-E2E-006', 'Offline resilience', 'Core expense services do not call an external API.', () => !/generativelanguage\.googleapis\.com|EXPO_PUBLIC_GEMINI_API_KEY|fetch\s*\(/.test(service)],
+    ['WEB-E2E-006', 'Offline resilience', 'Core expense services do not call an external API.', () => !/https?:\/\//.test(service) && !/fetch\s*\(/.test(service)],
     ['WEB-E2E-007', 'Form validation', 'Manual expense form rejects blank merchant and invalid amount.', () => /Enter a merchant or bill title/.test(app) && /Enter an amount greater than/.test(app)],
     ['WEB-E2E-008', 'Encrypted persistence', 'Native and web app data use protected keys, migrate legacy records, and avoid overwriting data after decryption errors.', () => /loadAppData\(\)/.test(context) && /saveAppData\(data\)/.test(context) && storage.includes('encryptStorageData(JSON.stringify(data))') && /normalizeAppData\(parsed\)/.test(storage) && /if \(!isEncrypted\) await saveAppData\(appData\)/.test(storage) && nativeCipher.includes('SecureStore.setItemAsync') && webCipher.includes('generateKey') && webCipher.includes('false,') && /if \(!hydrated \|\| !storageAvailable\) return/.test(context)],
     ['WEB-E2E-009', 'Accounts & transfers', 'Accounts calculate balances and net worth; transfers are stored without becoming ledger income or spending.', () => /getNetWorth/.test(financeData) && /transfers/.test(financeTools) && /Assets/.test(financeTools) && /Liabilities/.test(financeTools)],
@@ -413,10 +413,10 @@ async function browserChecks() {
       await waitForText('Unusual high spends');
       return 'On-device analytics appeared in the coach answer.';
     });
-    await check('WEB-BROWSER-010', 'Offline resilience', 'Verify no cloud finance endpoint is referenced', 'The offline finance bundle is loaded.', 'Inspect loaded app scripts and service source contract.', 'No Gemini API endpoint or fetch call is present in the finance service.', async () => {
+    await check('WEB-BROWSER-010', 'Offline resilience', 'Verify no cloud finance endpoint is referenced', 'The offline finance bundle is loaded.', 'Inspect loaded app scripts and service source contract.', 'No external API endpoint or fetch call is present in the finance service.', async () => {
       const appText = await driver.findElement(By.css('body')).getText();
       if (!appText.includes('YOUR MONEY, IN FOCUS')) throw new Error('App shell was not rendered.');
-      return 'Rendered app shell is available; local source contract confirms no Gemini request.';
+      return 'Rendered app shell is available; local source contract confirms no remote finance request.';
     });
     return results;
   } finally {

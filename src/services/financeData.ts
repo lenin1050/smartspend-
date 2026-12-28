@@ -58,6 +58,10 @@ export function createEmptyAppData(): AppData {
     settings: {
       defaultAccountId: DEFAULT_ACCOUNT_ID,
       dailyReminderEnabled: false,
+      notificationsEnabled: false,
+      dailyReminderTime: '21:00',
+      monthlyReminderNotificationMonth: '',
+      budgetWarningNotificationKeys: [],
       passcodeEnabled: false,
       passcodeSalt: '',
       passcodeHash: '',
@@ -288,6 +292,18 @@ export function normalizeAppData(value: unknown): AppData {
   const settings = {
     defaultAccountId,
     dailyReminderEnabled: rawSettings.dailyReminderEnabled === true,
+    notificationsEnabled: rawSettings.notificationsEnabled === true,
+    dailyReminderTime: typeof rawSettings.dailyReminderTime === 'string'
+      && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(rawSettings.dailyReminderTime)
+      ? rawSettings.dailyReminderTime
+      : '21:00',
+    monthlyReminderNotificationMonth: typeof rawSettings.monthlyReminderNotificationMonth === 'string'
+      && /^\d{4}-\d{2}$/.test(rawSettings.monthlyReminderNotificationMonth)
+      ? rawSettings.monthlyReminderNotificationMonth
+      : '',
+    budgetWarningNotificationKeys: Array.isArray(rawSettings.budgetWarningNotificationKeys)
+      ? rawSettings.budgetWarningNotificationKeys.filter((item): item is string => typeof item === 'string' && /^\d{4}-\d{2}:.+$/.test(item)).slice(-100)
+      : [],
     passcodeEnabled: rawSettings.passcodeEnabled === true
       && typeof rawSettings.passcodeSalt === 'string'
       && Boolean(rawSettings.passcodeSalt)

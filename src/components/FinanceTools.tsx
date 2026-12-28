@@ -18,11 +18,12 @@ import {
   nextRecurringDate,
   normalizeAppData,
 } from '../services/financeData';
-import { formatInr } from '../services/geminiService';
+import { formatInr } from '../services/offlineFinanceService';
 import { scoreRecentDuplicate } from '../services/duplicateEntry';
 import { parseTransactionTags, splitTransactionAmounts } from '../services/transactionEntries';
 import { getSmartFinancialInsights } from '../services/smartInsights';
 import { buildMonthlyExpenseReport, getPreviousMonth, monthlyExpenseReportToCsv } from '../services/monthlyReport';
+import { requestLocalNotificationPermission } from '../services/localNotifications';
 import {
   AUTO_FILL_CONFIDENCE,
   createEmptyOfflineLearningWeights,
@@ -104,7 +105,7 @@ export function FinanceTools({
   const { width } = useWindowDimensions();
   const stackReportRecipient = width < 380;
   const styles = useFinanceStyles(colors);
-  const { data, updateData, lockApp } = useAppData();
+  const { data, updateData, lockApp, notificationMessage } = useAppData();
   const [notice, setNotice] = useState('');
   const [accountName, setAccountName] = useState('');
   const [accountGroup, setAccountGroup] = useState<AccountGroup>('Bank Accounts');
@@ -175,6 +176,7 @@ export function FinanceTools({
   const [passcodeDraft, setPasscodeDraft] = useState('');
   const [passcodeConfirm, setPasscodeConfirm] = useState('');
   const [resetArmed, setResetArmed] = useState(false);
+  const [reminderTimeDraft, setReminderTimeDraft] = useState(data.settings.dailyReminderTime);
 
   const categories = useMemo(
     () => [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)],
@@ -254,6 +256,39 @@ export function FinanceTools({
   function resetLearnedHints(): void {
     patchData({ offlineLearning: createEmptyOfflineLearningWeights() });
     setNotice('Learned hints reset on this device. Your transaction history is unchanged.');
+  }
+
+  async function toggleNotifications(): Promise<void> {
+    if (data.settings.notificationsEnabled) {
+      patchData({ settings: { ...data.settings, notificationsEnabled: false } });
+      setNotice('Local notifications turned off.');
+      return;
+    }
+    if (Platform.OS === 'web') {
+      setNotice('Local notifications are available in the Android and iOS app, not Web preview.');
+      return;
+    }
+    try {
+      const granted = await requestLocalNotificationPermission();
+      if (!granted) {
+        setNotice('Notification permission was not granted. You can enable it later in device settings.');
+        return;
+      }
+      patchData({ settings: { ...data.settings, notificationsEnabled: true } });
+      setNotice('Local reminders enabled on this device.');
+    } catch (error) {
+      setNotice(`Could not request notification permission: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  function saveReminderTime(): void {
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminderTimeDraft)) {
+      setReminderTimeDraft(data.settings.dailyReminderTime);
+      setNotice('Enter a valid reminder time in 24-hour HH:mm format.');
+      return;
+    }
+    patchData({ settings: { ...data.settings, dailyReminderTime: reminderTimeDraft } });
+    setNotice('Reminder time saved on this device.');
   }
 
   function addOrEditAccount(): void {
@@ -1815,6 +1850,32 @@ export function FinanceTools({
         </View>
         <View style={styles.card}>
           <Heading title="Privacy & reminders" subtitle="Optional in-app privacy lock and daily logging reminder." />
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityState={{ checked: data.settings.notificationsEnabled, disabled: Platform.OS === 'web' }}
+            disabled={Platform.OS === 'web'}
+            onPress={() => { void toggleNotifications(); }}
+            style={styles.settingRow}
+          >
+            <View style={styles.grow}>
+              <Text style={styles.title}>Local notifications</Text>
+              <Text style={styles.muted}>Daily expense check-in, monthly report, upcoming bills, and budget warnings. No push server.</Text>
+            </View>
+            <Text style={styles.toggleText}>{data.settings.notificationsEnabled ? 'ON' : Platform.OS === 'web' ? 'APP ONLY' : 'OFF'}</Text>
+          </Pressable>
+          <Text style={styles.label}>REMINDER TIME (24-HOUR)</Text>
+          <TextInput
+            accessibilityLabel="Local reminder time"
+            value={reminderTimeDraft}
+            onChangeText={setReminderTimeDraft}
+            onBlur={saveReminderTime}
+            placeholder="21:00"
+            keyboardType="numbers-and-punctuation"
+            maxLength={5}
+            style={styles.input}
+          />
+          <Text style={styles.muted}>Used for the daily check-in and bill due reminders. Default is 21:00.</Text>
+          {notificationMessage ? <Text accessibilityRole="alert" style={styles.noticeError}>{notificationMessage}</Text> : null}
           {data.settings.passcodeEnabled ? (
             <>
               <Text style={styles.muted}>Passcode lock is on. The passcode is stored as a salted hash in encrypted app data.</Text>
@@ -1828,7 +1889,7 @@ export function FinanceTools({
             </>
           )}
           <Pressable onPress={() => patchData({ settings: { ...data.settings, dailyReminderEnabled: !reminderOn } })} style={styles.settingRow}><View><Text style={styles.title}>Daily logging reminder</Text><Text style={styles.muted}>Show an in-app reminder if today has no transaction.</Text></View><Text style={styles.toggleText}>{reminderOn ? 'ON' : 'OFF'}</Text></Pressable>
-          {reminderOn ? <Text style={styles.muted}>The app displays this reminder when opened; it does not schedule an OS notification.</Text> : null}
+          {reminderOn ? <Text style={styles.muted}>The in-app daily logging banner appears when the app is opened and today has no transaction.</Text> : null}
         </View>
         <View style={styles.card}>
           <Heading title="Reset app data" subtitle="This permanently clears all local financial records, backups excluded." />

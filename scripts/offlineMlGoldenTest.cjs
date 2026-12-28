@@ -92,6 +92,14 @@ try {
     timeBuckets: {},
     amountBuckets: {},
   });
+  assert.equal(oldBackup.settings.notificationsEnabled, false);
+  assert.equal(oldBackup.settings.dailyReminderTime, '21:00');
+  const notificationSettings = normalizeAppData({
+    settings: { notificationsEnabled: true, dailyReminderTime: '20:45' },
+  });
+  assert.equal(notificationSettings.settings.notificationsEnabled, true);
+  assert.equal(notificationSettings.settings.dailyReminderTime, '20:45');
+  assert.equal(normalizeAppData({ settings: { dailyReminderTime: '25:99' } }).settings.dailyReminderTime, '21:00');
   const boundedWeights = normalizeAppData({
     offlineLearning: {
       merchantOverrides: {

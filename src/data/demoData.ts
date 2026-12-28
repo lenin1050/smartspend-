@@ -1,5 +1,5 @@
 import { Account, ReceiptBill, Transaction } from '../types';
-import { createSampleReceipt } from '../services/geminiService';
+import { createSampleReceipt } from '../services/offlineFinanceService';
 
 function dayOffset(daysAgo: number): string {
   const date = new Date();

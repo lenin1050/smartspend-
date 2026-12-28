@@ -146,6 +146,10 @@ export interface OfflineLearningWeights {
 export interface AppSettings {
   defaultAccountId: string;
   dailyReminderEnabled: boolean;
+  notificationsEnabled: boolean;
+  dailyReminderTime: string;
+  monthlyReminderNotificationMonth: string;
+  budgetWarningNotificationKeys: string[];
   passcodeEnabled: boolean;
   passcodeSalt: string;
   passcodeHash: string;

@@ -2,7 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Platform } from 'react-native';
 import { AppData, OfflineParsedTransactionSuggestion, Transaction } from '../types';
 import { EMPTY_APP_DATA, loadAppData, saveAppData } from '../services/storage';
-import { createSmsTransaction, parseSmsMessages } from '../services/geminiService';
+import { createSmsTransaction, parseSmsMessages } from '../services/offlineFinanceService';
+import { syncLocalNotifications } from '../services/localNotifications';
 import { accountForSms, categoryFromMerchantRules, findDuplicateTransaction } from '../services/financeData';
 import { fetchRecentInboxSms, requestSmsPermissions } from '../services/androidSms';
 import { getPrimarySmsDeduplicationKey, getSmsDeduplicationKeys, isBankTransactionSms, NativeSmsMessage } from '../services/smsSyncTypes';
@@ -24,6 +25,7 @@ interface AppDataContextValue {
   unlockApp: () => void;
   lockApp: () => void;
   storageMessage: string;
+  notificationMessage: string;
   updateData: (updater: (current: AppData) => AppData) => void;
   smsSyncing: boolean;
   smsMessage: string;
@@ -42,6 +44,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
   const [passcodeUnlocked, setPasscodeUnlocked] = useState(false);
   const [storageAvailable, setStorageAvailable] = useState(false);
   const [storageMessage, setStorageMessage] = useState('');
+  const [notificationMessage, setNotificationMessage] = useState('');
   const [smsSyncing, setSmsSyncing] = useState(false);
   const [smsMessage, setSmsMessage] = useState('');
   const [smsMessageTone, setSmsMessageTone] = useState<SmsMessageTone>('warning');
@@ -101,6 +104,39 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    let active = true;
+    syncLocalNotifications(data)
+      .then((result) => {
+        if (!active) return;
+        const keysChanged = result.budgetWarningNotificationKeys.length !== data.settings.budgetWarningNotificationKeys.length
+          || result.budgetWarningNotificationKeys.some((key, index) => key !== data.settings.budgetWarningNotificationKeys[index]);
+        if (
+          keysChanged
+          || result.monthlyReminderNotificationMonth !== data.settings.monthlyReminderNotificationMonth
+        ) {
+          updateData((current) => ({
+            ...current,
+            settings: {
+              ...current.settings,
+              budgetWarningNotificationKeys: result.budgetWarningNotificationKeys,
+              monthlyReminderNotificationMonth: result.monthlyReminderNotificationMonth,
+            },
+          }));
+        }
+        setNotificationMessage('');
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setNotificationMessage(`Local reminders could not be scheduled: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [data, hydrated, updateData]);
 
   const trackSmsMessages = useCallback(async (messages: NativeSmsMessage[]): Promise<{ added: number; suggested: number }> => {
     const freshMessages: NativeSmsMessage[] = [];
@@ -249,6 +285,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
       unlockApp,
       lockApp,
       storageMessage,
+      notificationMessage,
       updateData,
       smsSyncing,
       smsMessage,
@@ -258,7 +295,7 @@ export function AppDataProvider({ children }: React.PropsWithChildren): React.JS
       dismissSmsSuggestion,
       syncInboxSms,
     }),
-    [data, hydrated, passcodeUnlocked, unlockApp, lockApp, storageMessage, updateData, smsSyncing, smsMessage, smsMessageTone, smsSuggestions, acceptSmsSuggestion, dismissSmsSuggestion, syncInboxSms],
+    [data, hydrated, passcodeUnlocked, unlockApp, lockApp, storageMessage, notificationMessage, updateData, smsSyncing, smsMessage, smsMessageTone, smsSuggestions, acceptSmsSuggestion, dismissSmsSuggestion, syncInboxSms],
   );
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
