@@ -8,7 +8,8 @@ import {
   DEFAULT_ACCOUNT_ID,
   OfflineLearningWeights,
 } from '../types';
-import { categoryFromMerchantRules } from './financeData';
+import { categoryFromMerchantRules, getAccountBalance } from './financeData';
+import { getPreviousMonth } from './monthlyReport';
 import {
   estimateSmsConfidence,
   extractAmountConfidence,
@@ -205,7 +206,7 @@ export function parseReceiptText(
 
 export function answerLocalCoachQuestion(
   question: string,
-  data: Pick<AppData, 'transactions' | 'budgets' | 'recurringBills' | 'savingsGoals'>,
+  data: AppData,
 ): string {
   const now = new Date();
   const todayKey = today();
@@ -226,6 +227,53 @@ export function answerLocalCoachQuestion(
     categoryTotals.set(transaction.category, (categoryTotals.get(transaction.category) ?? 0) + transaction.amount);
   }
   const topCategories = [...categoryTotals.entries()].sort((left, right) => right[1] - left[1]);
+
+  if (/top merchants?|where.*spend.*most|biggest merchants?/.test(normalizedQuestion)) {
+    const merchants = new Map<string, { amount: number; categories: Map<string, number> }>();
+    for (const transaction of monthExpenses) {
+      const merchant = merchants.get(transaction.merchant) ?? { amount: 0, categories: new Map<string, number>() };
+      merchant.amount += transaction.amount;
+      merchant.categories.set(transaction.category, (merchant.categories.get(transaction.category) ?? 0) + transaction.amount);
+      merchants.set(transaction.merchant, merchant);
+    }
+    const leaders = [...merchants.entries()].sort((left, right) => right[1].amount - left[1].amount).slice(0, 3);
+    return leaders.length
+      ? `Top merchants this month: ${leaders.map(([merchant, value]) => {
+        const category = [...value.categories.entries()].sort((left, right) => right[1] - left[1])[0][0];
+        return `${merchant} · ${formatInr(value.amount)} · ${category}`;
+      }).join('\n')}`
+      : 'No expenses are logged for this month yet. Add a transaction to see your top merchants.';
+  }
+
+  if (/compare.*last month|vs\.? last month|compared.*last month/.test(normalizedQuestion)) {
+    const previousMonth = getPreviousMonth(month);
+    const previousExpenses = data.transactions.filter(
+      (transaction) => transaction.type === 'Debit' && transaction.date.slice(0, 7) === previousMonth,
+    );
+    const currentTotal = monthExpenses.reduce((sum, transaction) => sum + transaction.amount, 0);
+    const previousTotal = previousExpenses.reduce((sum, transaction) => sum + transaction.amount, 0);
+    const difference = currentTotal - previousTotal;
+    const percent = previousTotal > 0 ? Math.round(Math.abs(difference) / previousTotal * 100) : null;
+    const change = difference === 0
+      ? 'the same as'
+      : `${formatInr(Math.abs(difference))} ${difference > 0 ? 'more than' : 'less than'}`;
+    const categoryShift = insights.categoryShifts[0];
+    return `Expense total so far this month is ${formatInr(currentTotal)}, ${change} last month’s ${formatInr(previousTotal)}${percent === null ? '' : ` (${percent}%)`}.${categoryShift ? ` Largest category shift: ${categoryShift.category} ${categoryShift.changePercent >= 0 ? '+' : ''}${Math.round(categoryShift.changePercent)}%.` : ''}`;
+  }
+
+  if (/can i afford|afford.*\d|buy.*\d/.test(normalizedQuestion)) {
+    const amountMatch = question.match(/(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d{1,2})?)/i);
+    const requestedAmount = amountMatch ? Number(amountMatch[1].replace(/,/g, '')) : NaN;
+    if (Number.isFinite(requestedAmount) && requestedAmount > 0) {
+      const cashAccounts = data.accounts.filter((account) => account.group !== 'Cards');
+      if (!cashAccounts.length) return 'I can’t check affordability yet because no cash or bank accounts are set up. Add an account to see your tracked available balance.';
+      const availableBalance = cashAccounts.reduce((sum, account) => sum + getAccountBalance(account, data), 0);
+      const difference = Math.abs(availableBalance - requestedAmount);
+      return availableBalance >= requestedAmount
+        ? `Your tracked non-card account balances total ${formatInr(availableBalance)}. ${formatInr(requestedAmount)} is within that balance, with ${formatInr(difference)} remaining. This check excludes pending payments and upcoming needs.`
+        : `Your tracked non-card account balances total ${formatInr(availableBalance)}, which is ${formatInr(difference)} short of ${formatInr(requestedAmount)}. This check excludes pending payments and upcoming needs.`;
+    }
+  }
 
   if (/upcoming bill|bills?|due date|subscription/.test(normalizedQuestion)) {
     const activeBills = data.recurringBills
@@ -308,6 +356,33 @@ export function answerLocalCoachQuestion(
   }
 
   return 'I answer from your on-device records. Try asking about overspending, today’s safe spend, upcoming bills, savings goal ETA, category changes, unusual expenses, or a month-end summary.';
+}
+
+export function getLocalCoachHealthSummary(data: AppData): string {
+  const month = today().slice(0, 7);
+  const monthExpenses = data.transactions.filter(
+    (transaction) => transaction.type === 'Debit' && transaction.date.slice(0, 7) === month,
+  );
+  const total = monthExpenses.reduce((sum, transaction) => sum + transaction.amount, 0);
+  const categoryTotals = new Map<string, number>();
+  monthExpenses.forEach((transaction) => categoryTotals.set(
+    transaction.category,
+    (categoryTotals.get(transaction.category) ?? 0) + transaction.amount,
+  ));
+  const topCategory = [...categoryTotals.entries()].sort((left, right) => right[1] - left[1])[0];
+  const insights = getOfflineActionableInsights(
+    data.transactions,
+    data.budgets,
+    data.recurringBills,
+    data.savingsGoals,
+  );
+  const spendingLine = monthExpenses.length
+    ? `This month: ${formatInr(total)} across ${monthExpenses.length} expense${monthExpenses.length === 1 ? '' : 's'}${topCategory ? ` · highest category ${topCategory[0]} (${formatInr(topCategory[1])})` : ''}.`
+    : 'No expenses logged this month yet.';
+  const budgetLine = insights.safeDailyToMonthEnd === null
+    ? 'No monthly budget set · add one for a daily spend guide.'
+    : `${formatInr(insights.safeDailyToMonthEnd)} safe daily spend based on your remaining budget.`;
+  return `${spendingLine}\n${budgetLine}`;
 }
 
 export function formatInr(amount: number): string {

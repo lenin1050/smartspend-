@@ -26,6 +26,7 @@ import {
   answerLocalCoachQuestion,
   createSmsTransaction,
   formatInr,
+  getLocalCoachHealthSummary,
   makeTransaction,
   parseSmsMessages,
   parseReceiptText,
@@ -36,7 +37,6 @@ import { getPreviousMonth } from './src/services/monthlyReport';
 import { getSmartFinancialInsights } from './src/services/smartInsights';
 import {
   AUTO_FILL_CONFIDENCE,
-  getOfflineActionableInsights,
   getOfflineTransactionSuggestions,
   recordOfflineLearningForTransactions,
   SUGGESTION_CONFIDENCE,
@@ -75,8 +75,11 @@ const SAMPLE_SMS = [
 const QUICK_PROMPTS = [
   'Where am I overspending?',
   'How much can I spend today?',
+  'Can I afford ₹1,000?',
   'Upcoming bills',
   'Savings goal ETA',
+  'Top merchants',
+  'Compare vs last month',
 ];
 
 const SAMPLE_RECEIPT_OCR = `The Corner Cafe
@@ -221,11 +224,6 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
     () => getSmartFinancialInsights(data.transactions, data.budgets).dailySafeToSpend,
     [data.transactions, data.budgets],
   );
-  const coachInsights = useMemo(
-    () => getOfflineActionableInsights(data.transactions, data.budgets, data.recurringBills, data.savingsGoals),
-    [data.transactions, data.budgets, data.recurringBills, data.savingsGoals],
-  );
-
   const quickAddCategoryOptions = useMemo(
     () => quickAddType === 'Debit'
       ? [...CATEGORIES, ...data.customCategories.filter((item) => item.type === 'Expense').map((item) => item.name)]
@@ -703,6 +701,10 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
       ...current,
       chatHistory: [...current.chatHistory, userMessage, answerMessage],
     }));
+  }
+
+  function clearChat(): void {
+    updateData((current) => ({ ...current, chatHistory: [] }));
   }
 
   function toggleWasteful(id: string): void {
@@ -1413,96 +1415,43 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
   }
 
   function renderCoach(): React.JSX.Element {
-    const localDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString('en-IN', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
-    const forecastMonth = new Date(`${coachInsights.forecast.month}-01T12:00:00`).toLocaleDateString('en-IN', {
-      month: 'long',
-      year: 'numeric',
-    });
-    const coachCards = [
-      {
-        key: 'daily',
-        icon: 'wallet-outline' as const,
-        title: 'Safe daily spend',
-        value: coachInsights.safeDailyToMonthEnd === null ? 'Set a budget' : formatInr(coachInsights.safeDailyToMonthEnd),
-        detail: coachInsights.safeDailyToMonthEnd === null
-          ? 'Add a monthly or category cap to calculate an allowance.'
-          : `Daily amount through ${forecastMonth}, based on remaining budget.`,
-      },
-      {
-        key: 'forecast',
-        icon: 'chart-line' as const,
-        title: 'Month-end projection',
-        value: formatInr(coachInsights.forecast.predictedMonthEnd),
-        detail: `${formatInr(coachInsights.forecast.spentToDate)} tracked · ${coachInsights.forecast.daysElapsed}/${coachInsights.forecast.daysInMonth} days elapsed.`,
-      },
-      {
-        key: 'shifts',
-        icon: 'chart-timeline-variant' as const,
-        title: 'Category shifts',
-        value: coachInsights.categoryShifts.length
-          ? `${coachInsights.categoryShifts[0].category} ${coachInsights.categoryShifts[0].changePercent >= 0 ? '+' : ''}${Math.round(coachInsights.categoryShifts[0].changePercent)}%`
-          : 'No comparison yet',
-        detail: coachInsights.categoryShifts.length
-          ? coachInsights.categoryShifts.slice(1).map((shift) => `${shift.category} ${shift.changePercent >= 0 ? '+' : ''}${Math.round(shift.changePercent)}%`).join(' · ')
-          : 'Log expenses across two months to see changes.',
-      },
-      {
-        key: 'anomalies',
-        icon: 'alert-circle-outline' as const,
-        title: 'Unusual spend',
-        value: coachInsights.anomalies.length
-          ? `${coachInsights.anomalies.length} pattern${coachInsights.anomalies.length === 1 ? '' : 's'}`
-          : 'No spikes found',
-        detail: coachInsights.anomalies.slice(0, 2).map((item) => `${item.transaction.merchant} ${formatInr(item.transaction.amount)} vs ${formatInr(item.median)} typical`).join(' · ')
-          || 'Needs enough category history for comparison.',
-      },
-      {
-        key: 'bills',
-        icon: 'calendar-clock' as const,
-        title: 'Recurring bill drift',
-        value: coachInsights.recurringAlerts.length
-          ? `${coachInsights.recurringAlerts.length} alert${coachInsights.recurringAlerts.length === 1 ? '' : 's'}`
-          : data.recurringBills.length ? 'No drift detected' : 'Add recurring bills',
-        detail: coachInsights.recurringAlerts[0]?.message
-          ?? (data.recurringBills.length ? 'No missed or higher-than-usual charges found.' : 'Saved recurring bills help flag missed or increased charges.'),
-      },
-      {
-        key: 'goals',
-        icon: 'flag-checkered' as const,
-        title: 'Savings goal ETA',
-        value: coachInsights.goalEtas.length
-          ? `${coachInsights.goalEtas[0].monthsRemaining} month${coachInsights.goalEtas[0].monthsRemaining === 1 ? '' : 's'}`
-          : 'Needs more history',
-        detail: coachInsights.goalEtas.length
-          ? `${coachInsights.goalEtas[0].title} · around ${localDate(coachInsights.goalEtas[0].projectedDate)}`
-          : data.savingsGoals.length ? 'A positive recent net surplus is needed for an ETA.' : 'Add a savings goal in Accounts to track its ETA.',
-      },
-    ];
+    const healthSummary = getLocalCoachHealthSummary(data);
+    const actionForAnswer = (question: string, answer: string): { label: string; href: TabHref } | null => {
+      const normalizedQuestion = question.toLowerCase();
+      const normalizedAnswer = answer.toLowerCase();
+      if (/no budgets are set|no current-month budget|no active monthly budget|add a monthly or category cap/.test(normalizedAnswer)) {
+        return { label: 'Set a budget', href: '/(tabs)/budgets' };
+      }
+      if (/can i afford|afford/.test(normalizedQuestion) && /add an account|no cash or bank accounts/.test(normalizedAnswer)) {
+        return { label: 'View Accounts', href: '/(tabs)/accounts' };
+      }
+      if (/compare|last month/.test(normalizedQuestion)) return { label: 'Open Stats', href: '/(tabs)/stats' };
+      if (/savings goal|goal eta/.test(normalizedQuestion)) return { label: 'View Accounts', href: '/(tabs)/accounts' };
+      if (/upcoming bills?/.test(normalizedQuestion)) return { label: 'Manage bills', href: '/(tabs)/budgets' };
+      if (/top merchants?|overspend|wast|avoidable/.test(normalizedQuestion)) return { label: 'View Transactions', href: '/(tabs)/transactions' };
+      if (/tracked non-card account balances/.test(normalizedAnswer)) return { label: 'View Accounts', href: '/(tabs)/accounts' };
+      return null;
+    };
+
     return (
       <KeyboardAvoidingView style={styles.chatPage} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[styles.chatInner, wide && styles.chatInnerWide]}>
-          {renderPageTitle('Smart Coach', 'On-device · Private · Based on your saved finance records.')}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.coachInsightStrip}
-            accessibilityLabel="Local financial insights"
-          >
-            {coachCards.map((card) => (
-              <View key={card.key} style={styles.coachInsightCard}>
-                <View style={styles.coachInsightHeader}>
-                  <MaterialCommunityIcons name={card.icon} size={16} color={COLORS.redInk} />
-                  <Text style={styles.coachInsightTitle}>{card.title}</Text>
-                </View>
-                <Text numberOfLines={1} style={styles.coachInsightValue}>{card.value}</Text>
-                <Text numberOfLines={3} style={styles.coachInsightDetail}>{card.detail}</Text>
-              </View>
-            ))}
-          </ScrollView>
+          <View style={styles.coachHeader}>
+            <View style={styles.coachHeaderCopy}>
+              <Text style={styles.pageHeading}>Smart Coach</Text>
+              <Text style={styles.pageSubtitle}>On-device · Private</Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear chat"
+              disabled={!data.chatHistory.length}
+              onPress={clearChat}
+              style={[styles.clearChatButton, !data.chatHistory.length && styles.clearChatDisabled]}
+            >
+              <MaterialCommunityIcons name="delete-sweep-outline" size={15} color={COLORS.muted} />
+              <Text style={styles.clearChatText}>Clear chat</Text>
+            </Pressable>
+          </View>
           <View style={styles.chatCard}>
             <ScrollView
               ref={chatScrollRef}
@@ -1512,24 +1461,34 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
             >
               {data.chatHistory.length === 0 ? (
                 <View style={styles.chatWelcome}>
-                  <View style={styles.coachAvatar}><MaterialCommunityIcons name="chart-timeline-variant" size={24} color={COLORS.green} /></View>
-                  <Text style={styles.chatWelcomeTitle}>Clear answers from your local records.</Text>
-                  <Text style={styles.chatWelcomeText}>Choose a prompt or ask about budgets, spending patterns, bills, and goals.</Text>
+                  <Text style={styles.chatWelcomeTitle}>Your month, at a glance</Text>
+                  <Text style={styles.chatWelcomeSummary}>{healthSummary}</Text>
+                  {!data.transactions.length ? (
+                    <Text style={styles.chatWelcomeHint}>Track a few expenses to get more useful answers.</Text>
+                  ) : null}
                 </View>
-              ) : data.chatHistory.map((message) => (
-                <View key={message.id} style={[styles.messageRow, message.role === 'user' && styles.userMessageRow]}>
-                  {message.role === 'assistant' ? <View style={styles.messageAvatar}><MaterialCommunityIcons name="chart-timeline-variant" size={14} color={COLORS.green} /></View> : null}
-                  <View style={[styles.messageBubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>
-                    <Text style={[styles.messageText, message.role === 'user' && styles.userMessageText]}>{message.text}</Text>
+              ) : data.chatHistory.map((message, index) => {
+                const previousMessage = data.chatHistory[index - 1];
+                const action = message.role === 'assistant' && previousMessage?.role === 'user'
+                  ? actionForAnswer(previousMessage.text, message.text)
+                  : null;
+                return (
+                  <View key={message.id} style={[styles.messageRow, message.role === 'user' && styles.userMessageRow]}>
+                    {message.role === 'assistant' ? <View style={styles.messageAvatar}><MaterialCommunityIcons name="chart-timeline-variant" size={13} color={COLORS.green} /></View> : null}
+                    <View style={styles.messageContent}>
+                      <View style={[styles.messageBubble, message.role === 'user' ? styles.userBubble : styles.assistantBubble]}>
+                        <Text style={[styles.messageText, message.role === 'user' && styles.userMessageText]}>{message.text}</Text>
+                      </View>
+                      {action ? (
+                        <Pressable onPress={() => router.navigate(action.href)} style={styles.coachActionButton}>
+                          <Text style={styles.coachActionText}>{action.label}</Text>
+                          <MaterialCommunityIcons name="arrow-up-right" size={14} color={COLORS.redInk} />
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
-                </View>
-              ))}
-              {!data.transactions.length ? (
-                <View style={styles.chatContextNote}>
-                  <MaterialCommunityIcons name="information-outline" size={15} color={COLORS.blueInk} />
-                  <Text style={styles.chatContextText}>Track a few expenses for personalized answers, or load demo data from Overview.</Text>
-                </View>
-              ) : null}
+                );
+              })}
             </ScrollView>
             <View style={styles.chatComposer}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.promptRow}>
@@ -1549,12 +1508,12 @@ export default function App({ activeTab }: { activeTab: TabKey }) {
                   style={styles.chatInput}
                   onSubmitEditing={() => { void sendChat(); }}
                   returnKeyType="send"
+                  accessibilityLabel="Ask Smart Coach"
                 />
                 <Pressable disabled={!chatInput.trim()} onPress={() => sendChat()} style={[styles.sendButton, !chatInput.trim() && styles.sendDisabled]}>
                   <MaterialCommunityIcons name="arrow-up" size={21} color={COLORS.surface} />
                 </Pressable>
               </View>
-              <Text style={styles.chatDisclaimer}>Rule-based answers use only your on-device records. They are informational, not financial advice.</Text>
             </View>
           </View>
         </View>
@@ -2059,43 +2018,39 @@ function createAppStyles(COLORS: ThemePalette) {
   receiptLineAmount: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   receiptItemAmount: { color: COLORS.ink, fontSize: 10, fontWeight: '700', fontVariant: ['tabular-nums'] },
   chatPage: { flex: 1 },
-  chatInner: { flex: 1, paddingHorizontal: 16, paddingTop: 22, paddingBottom: 9 },
-  chatInnerWide: { width: '100%', maxWidth: 900, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 25 },
-  coachInsightStrip: { gap: 9, paddingBottom: 11 },
-  coachInsightCard: { width: 224, minHeight: 112, padding: 11, gap: 5, borderWidth: 1, borderColor: COLORS.line, borderTopWidth: 2, borderTopColor: COLORS.greenStrong, borderRadius: 13, backgroundColor: COLORS.surface },
-  coachInsightHeader: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  coachInsightTitle: { flex: 1, color: COLORS.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.3 },
-  coachInsightValue: { color: COLORS.ink, fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  coachInsightDetail: { color: COLORS.secondaryInk, fontSize: 9, lineHeight: 13 },
-  chatCard: { flex: 1, minHeight: 200, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.line, borderRadius: 18, overflow: 'hidden', shadowColor: COLORS.green, shadowOpacity: 0.04, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
+  chatInner: { flex: 1, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
+  chatInnerWide: { width: '100%', maxWidth: 900, alignSelf: 'center', paddingHorizontal: 24, paddingTop: 12 },
+  coachHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 10 },
+  coachHeaderCopy: { flex: 1 },
+  clearChatButton: { minHeight: 34, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 9, borderWidth: 1, borderColor: COLORS.line, borderRadius: 11, backgroundColor: COLORS.surface },
+  clearChatDisabled: { opacity: 0.45 },
+  clearChatText: { color: COLORS.secondaryInk, fontSize: 10, fontWeight: '700' },
+  chatCard: { flex: 1, minHeight: 0, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.line, borderRadius: 18, overflow: 'hidden', shadowColor: COLORS.green, shadowOpacity: 0.04, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   chatMessages: { flex: 1 },
-  chatMessageContent: { padding: 15, gap: 12 },
-  chatWelcome: { alignItems: 'center', paddingTop: 32, paddingHorizontal: 20 },
-  coachAvatar: { width: 50, height: 50, borderRadius: 17, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  chatWelcomeTitle: { color: COLORS.ink, fontSize: 16, fontWeight: '800', textAlign: 'center' },
-  chatWelcomeText: { color: COLORS.muted, fontSize: 11, lineHeight: 17, textAlign: 'center', maxWidth: 270, marginTop: 6 },
-  messageRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, maxWidth: '90%' },
+  chatMessageContent: { flexGrow: 1, padding: 14, gap: 12 },
+  chatWelcome: { paddingTop: 24, paddingHorizontal: 5 },
+  chatWelcomeTitle: { color: COLORS.ink, fontSize: 14, fontWeight: '800' },
+  chatWelcomeSummary: { color: COLORS.secondaryInk, fontSize: 11, lineHeight: 17, marginTop: 7 },
+  chatWelcomeHint: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 8 },
+  messageRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, maxWidth: '94%' },
   userMessageRow: { alignSelf: 'flex-end', justifyContent: 'flex-end' },
-  messageAvatar: { width: 24, height: 24, borderRadius: 8, backgroundColor: COLORS.lime, alignItems: 'center', justifyContent: 'center', marginBottom: 3 },
-  messageBubble: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14 },
+  messageAvatar: { width: 22, height: 22, borderRadius: 7, backgroundColor: COLORS.greenSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 3 },
+  messageContent: { flexShrink: 1, gap: 5 },
+  messageBubble: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14 },
   assistantBubble: { backgroundColor: COLORS.greenSoft, borderBottomLeftRadius: 4 },
   userBubble: { backgroundColor: COLORS.greenStrong, borderBottomRightRadius: 4 },
   messageText: { color: COLORS.ink, fontSize: 12, lineHeight: 19 },
   userMessageText: { color: COLORS.onGreen },
-  typingRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  typingBubble: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 13, backgroundColor: COLORS.greenSoft },
-  typingText: { color: COLORS.muted, fontSize: 10 },
-  chatContextNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, backgroundColor: COLORS.blueSoft, borderRadius: 10, padding: 9, marginTop: 8 },
-  chatContextText: { flex: 1, color: COLORS.blueInk, fontSize: 10, lineHeight: 15 },
-  chatComposer: { borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: COLORS.subtleSurface },
-  promptRow: { gap: 7, paddingBottom: 10 },
+  coachActionButton: { alignSelf: 'flex-start', minHeight: 30, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, borderRadius: 10, backgroundColor: COLORS.subtleSurface },
+  coachActionText: { color: COLORS.redInk, fontSize: 10, fontWeight: '800' },
+  chatComposer: { borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 10, paddingTop: 8, paddingBottom: Platform.OS === 'web' ? 8 : 9, backgroundColor: COLORS.subtleSurface },
+  promptRow: { gap: 7, paddingBottom: 8 },
   promptChip: { minHeight: 34, justifyContent: 'center', borderWidth: 1, borderColor: COLORS.line, borderRadius: 16, paddingHorizontal: 11, paddingVertical: 7, backgroundColor: COLORS.surface },
-  promptText: { color: COLORS.green, fontSize: 9, fontWeight: '700' },
+  promptText: { color: COLORS.green, fontSize: 10, fontWeight: '700' },
   chatInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, borderWidth: 1, borderColor: COLORS.line, borderRadius: 14, paddingLeft: 11, paddingRight: 5, paddingVertical: 5, backgroundColor: COLORS.surface },
   chatInput: { flex: 1, maxHeight: 82, minHeight: 38, color: COLORS.ink, fontSize: 12, lineHeight: 18, paddingTop: 8, paddingBottom: 6 },
   sendButton: { width: 38, height: 38, borderRadius: 12, backgroundColor: COLORS.greenStrong, alignItems: 'center', justifyContent: 'center' },
   sendDisabled: { opacity: 0.4 },
-  chatDisclaimer: { color: COLORS.muted, textAlign: 'center', fontSize: 9, lineHeight: 13, marginTop: 8 },
   navOuter: { backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.line, shadowColor: COLORS.green, shadowOpacity: 0.045, shadowRadius: 7, shadowOffset: { width: 0, height: -2 }, elevation: 4 },
   bottomNav: { height: Platform.OS === 'web' ? 66 : 67, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: 5 },
   bottomNavWide: { maxWidth: 780, width: '100%', alignSelf: 'center' },
